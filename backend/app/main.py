@@ -7,7 +7,7 @@ from pydantic_ai_harness.conversation_store import PostgresConversationStore
 from pydantic_ai_harness.spend_limits import PostgresSpendStore
 
 from app.agents.registry import AgentRegistry
-from app.api.v1.api import api_router
+from app.api.api import api_router
 from app.core.config import settings
 from app.core.exception_handlers import register_exception_handlers
 from app.core.observability import configure_observability

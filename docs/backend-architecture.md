@@ -6,7 +6,7 @@
 
 | 层 | 目录 | 负责 | 不负责 |
 |---|---|---|---|
-| 接口层 | `app/api/v1/` | 路由、HTTP 参数解析、调 service、转响应 | 业务判断、拼 SQL、直接碰 repository |
+| 接口层 | `app/api/` | 路由、HTTP 参数解析、调 service、转响应 | 业务判断、拼 SQL、直接碰 repository |
 | 依赖注入 | `app/dependencies/` | `get_db`、`current_user`、组装各 service | 业务逻辑 |
 | 业务层 | `app/services/` | 用例编排、归属校验、**事务边界（唯一 commit 的地方）**、锁、流式收尾 | SQL、文件 IO、第三方 SDK 细节 |
 | 数据访问 | `app/repositories/` | 一个资源一个类，构造时拿 `db`；只做查询 / `add` / `delete` / `flush`，**不 commit** | 业务规则、HTTP 概念 |
@@ -23,7 +23,7 @@
 - `services` 不 import `fastapi` / `api` / `dependencies`；`repositories` 不 import `services` / `api`；`utils` 不 import 业务层。
 - `api` 不直接 import `repositories`。
 - 组装只在两处：`app/main.py`（lifespan 建外部能力放进 `app.state`）和 `app/dependencies/services.py`（把 db、repo、外部能力交给 service）。
-- 路由统一在 `app/api/v1/api.py` 聚合，`main.py` 只 `include_router(api_router, prefix="/api")`。
+- 路由统一在 `app/api/api.py` 聚合，`main.py` 只 `include_router(api_router, prefix="/api")`。
 
 ## 2. 事务规则
 
@@ -50,7 +50,7 @@ service 构造参数直接标注这些具体类；测试传入 `tests/fakes.py` 
 
 ## 5. 对话流（chat）的职责划分
 
-- `api/v1/chat.py`：只做「取 session → 调 `VercelAIAdapter.dispatch_request` → 失败时 `abort` → 包装 `body_iterator`」。
+- `api/chat.py`：只做「取 session → 调 `VercelAIAdapter.dispatch_request` → 失败时 `abort` → 包装 `body_iterator`」。
 - `services/chat_service.py`：
   - `begin()`：校验会话归属 → 加会话锁 → 建 run → 取 agent；任一步失败释放锁并标记 run 失败。
   - `complete()`：转交 `RunService.complete`。
@@ -74,6 +74,6 @@ service 构造参数直接标注这些具体类；测试传入 `tests/fakes.py` 
 2. 表 → `models/`，改表加 alembic 迁移（`uv run alembic revision --autogenerate -m "..."`）。
 3. 数据访问 → `repositories/xxx_repository.py`（构造拿 `db`，不 commit）。
 4. 用例 → `services/xxx_service.py`（构造拿 `db` + repo + 需要的外部能力，自己 commit）。
-5. 请求 / 响应 → `schemas/xxx.py`；路由 → `api/v1/xxx.py`，在 `api/v1/api.py` 注册。
+5. 请求 / 响应 → `schemas/xxx.py`；路由 → `api/xxx.py`，在 `api/api.py` 注册。
 6. 依赖组装 → `dependencies/services.py` 加一个 `get_xxx_service`。
 7. 测试：纯函数 + service 假实现 + `uv run pytest`；最后 `docker compose up -d --build` 回归。

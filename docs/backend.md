@@ -53,12 +53,11 @@ backend/
 │   │   ├── exception_handlers.py # 统一 {"code", "message"} 错误响应
 │   │   └── observability.py      # Logfire 初始化
 │   ├── api/                      # 接口层：只做 HTTP
-│   │   └── v1/
-│   │       ├── api.py            # 聚合所有 router
-│   │       ├── chat.py           # POST /api/conversations/{id}/chat（SSE）
-│   │       ├── conversations.py  # 会话增删查 + messages
-│   │       ├── files.py          # 上传 inputs、列出/下载 outputs
-│   │       └── health.py         # /health、/config
+│   │   ├── api.py                # 聚合所有 router
+│   │   ├── chat.py               # POST /api/conversations/{id}/chat（SSE）
+│   │   ├── conversations.py      # 会话增删查 + messages
+│   │   ├── files.py              # 上传 inputs、列出/下载 outputs
+│   │   └── health.py             # /health、/config
 │   ├── dependencies/             # 依赖注入：db / 当前用户 / 各 service
 │   │   ├── database.py           # get_db（请求级 session）
 │   │   ├── auth.py               # current_user（阶段 1 固定本地用户）
@@ -108,7 +107,7 @@ backend/
 
 ```
 浏览器 POST /api/conversations/{id}/chat
-  → api/v1/chat.py：认证（阶段 1 固定 local 用户）→ chat_service.begin() 校验会话归属、加锁、建 run
+  → api/chat.py：认证（阶段 1 固定 local 用户）→ chat_service.begin() 校验会话归属、加锁、建 run
   → VercelAIAdapter.dispatch_request(...)：加载会话历史、运行 Agent、转成 SSE
       → Agent（Coder + 能力）在 workspace 里调工具
       → on_complete 回调：写 runs 表（tokens/成本/耗时）→ 扫描 outputs/ 登记 files 表
@@ -124,7 +123,7 @@ import asyncpg
 from pydantic_ai_harness.conversation_store import PostgresConversationStore
 
 from app.agents.registry import AgentRegistry
-from app.api.v1.api import api_router
+from app.api.api import api_router
 from app.core.config import settings
 from app.db.session import SessionLocal, engine
 from app.harness.store import HarnessConversationHistory
@@ -150,7 +149,7 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(api_router, prefix="/api")
 ```
 
-`app/api/v1/chat.py` 骨架：
+`app/api/chat.py` 骨架：
 
 ```python
 @router.post("/conversations/{conversation_id}/chat")

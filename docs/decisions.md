@@ -64,7 +64,7 @@
 | C5 | 阶段 1 的"停止"：断开连接；runs 标 `cancelled`；本轮历史不保存，用户可重发 |
 | C6 | 成本记录：`on_complete` 用 `result.usage()` + genai-prices 写 runs；算不出记 0 并打日志 |
 | C7 | 启动顺序：postgres 健康检查通过 → backend 先 `alembic upgrade head` 再起 uvicorn |
-| C8 | 后端目录：按层扁平命名 `api/v1 · core · schemas · services · repositories · models · db · dependencies · agents · storage · harness · locks.py · utils`；repository 不 commit、service 管事务、错误统一在 `core/exceptions.py`；不引入 Protocol 端口与 UnitOfWork；依赖方向由 `tests/test_architecture.py` 守护 |
+| C8 | 后端目录：按层扁平命名 `api · core · schemas · services · repositories · models · db · dependencies · agents · storage · harness · locks.py · utils`；repository 不 commit、service 管事务、错误统一在 `core/exceptions.py`；不引入 Protocol 端口与 UnitOfWork；依赖方向由 `tests/test_architecture.py` 守护 |
 
 ## 五、U 前端（原 D 组）
 

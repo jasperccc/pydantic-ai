@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1 import chat, conversations, files, health
+from app.api import chat, conversations, files, health
 
 api_router = APIRouter()
 api_router.include_router(health.router)
