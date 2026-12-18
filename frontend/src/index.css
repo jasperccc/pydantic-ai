@@ -1,0 +1,321 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #ffffff;
+  --surface: #f7f7f8;
+  --surface-2: #efeff1;
+  --border: #e6e6e9;
+  --border-strong: #d2d2d7;
+  --text: #111113;
+  --text-2: #55555c;
+  --text-3: #8e8e96;
+  --accent: #2f6bff;
+  --accent-soft: #eef3ff;
+  --success: #188a42;
+  --warning: #b45309;
+  --danger: #c62828;
+  --approval-bg: #fff8eb;
+  --approval-border: #f1d08a;
+  --code-bg: #f6f6f8;
+}
+
+.dark {
+  --bg: #0b0b0d;
+  --surface: #111114;
+  --surface-2: #1a1a1e;
+  --border: #24242a;
+  --border-strong: #34343c;
+  --text: #f2f2f3;
+  --text-2: #a3a3ad;
+  --text-3: #6e6e78;
+  --accent: #6b93ff;
+  --accent-soft: #17203a;
+  --success: #4ade80;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --approval-bg: #221b0d;
+  --approval-border: #5a4a22;
+  --code-bg: #151519;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text: var(--text);
+  --color-text-2: var(--text-2);
+  --color-text-3: var(--text-3);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-approval-bg: var(--approval-bg);
+  --color-approval-border: var(--approval-border);
+  --color-code-bg: var(--code-bg);
+  --font-sans: "Geist Variable", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "Geist Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --ease-out-quint: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Geist Variable", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button:not(:disabled),
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer utilities {
+  .animate-fade-up {
+    animation: fade-up 180ms cubic-bezier(0.2, 0, 0, 1) both;
+  }
+
+  .animate-shimmer {
+    background: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: shimmer 1.6s linear infinite;
+  }
+
+  .streaming-caret::after {
+    content: "";
+    display: inline-block;
+    width: 2px;
+    height: 1em;
+    margin-left: 2px;
+    vertical-align: -0.15em;
+    background: var(--text);
+    animation: caret-blink 1s steps(1) infinite;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes caret-blink {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  50.01%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes spin-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-slow {
+  animation: spin-slow 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Streamdown / markdown 排版：跟随设计 tokens */
+.wb-markdown {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.wb-markdown > * + * {
+  margin-top: 10px;
+}
+
+.wb-markdown h1,
+.wb-markdown h2,
+.wb-markdown h3,
+.wb-markdown h4 {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  margin-top: 18px;
+}
+
+.wb-markdown h1 {
+  font-size: 20px;
+}
+.wb-markdown h2 {
+  font-size: 16px;
+}
+.wb-markdown h3 {
+  font-size: 15px;
+}
+
+.wb-markdown p {
+  margin: 0;
+}
+
+.wb-markdown ul,
+.wb-markdown ol {
+  padding-left: 20px;
+  margin: 8px 0;
+}
+
+.wb-markdown ul {
+  list-style: disc;
+}
+
+.wb-markdown ol {
+  list-style: decimal;
+}
+
+.wb-markdown li + li {
+  margin-top: 4px;
+}
+
+.wb-markdown a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.wb-markdown code:not(pre code) {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+
+.wb-markdown pre {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  margin: 10px 0;
+}
+
+.wb-markdown pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+}
+
+.wb-markdown blockquote {
+  border-left: 2px solid var(--border-strong);
+  padding-left: 12px;
+  color: var(--text-2);
+  margin: 10px 0;
+}
+
+.wb-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin: 10px 0;
+  display: block;
+  overflow-x: auto;
+}
+
+.wb-markdown th,
+.wb-markdown td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.wb-markdown th {
+  background: var(--surface);
+  font-weight: 500;
+}
+
+.wb-markdown hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 16px 0;
+}

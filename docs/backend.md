@@ -1,0 +1,536 @@
+# 后端与部署（Python + PostgreSQL + nginx / Docker）
+
+> 写后端、建表、部署时查这篇。Agent 行为约定见 [design.md](design.md)，界面规范见 [frontend.md](frontend.md)。
+
+## 1. 技术栈总表
+
+| 用途 | 选择 | 说明 |
+|---|---|---|
+| 运行时 | Python 3.13 | Harness 要求 3.11+ |
+| 包管理 | uv | `pyproject.toml` + `uv.lock`，全程不用 pip / requirements.txt / poetry |
+| Web 框架 | FastAPI + Uvicorn | 异步；自带依赖注入和 OpenAPI 文档 |
+| 校验与配置 | Pydantic v2 + pydantic-settings | 请求/响应模型；`.env` 读配置 |
+| ORM | SQLAlchemy 2.0（异步）+ Alembic | 业务表用；Alembic 管迁移 |
+| 数据库驱动 | asyncpg | 和 Harness 的 PostgreSQL 会话存储用同一个驱动 |
+| Agent | `pydantic-ai-slim` + `pydantic-ai-harness` | 锁版本；UI 适配器需要 `[ui]` extra |
+| 文件上传 | `python-multipart` | FastAPI 接收上传文件 |
+| 可观测 | `logfire`（或任意 OTLP） | 追踪每次模型/工具调用 |
+| 测试 | pytest + pytest-asyncio + httpx | Agent 流程用 `TestModel` / `FunctionModel` 离线测 |
+| 代码质量 | ruff（格式+检查）+ pyright（类型） | 提交前跑一遍 |
+
+## 2. ORM 选型：SQLAlchemy 2.0 + Alembic + asyncpg
+
+| 方案 | 结论 | 原因 |
+|---|---|---|
+| **SQLAlchemy 2.0（异步）+ Alembic + asyncpg** | **选它** | 最主流、异步成熟、迁移完善；Harness 的 PostgreSQL 会话存储要 asyncpg 连接池，ORM 也用 asyncpg，一个驱动两边通用 |
+| SQLModel | 不选 | 写法更少，但异步和 Pydantic v2 配合的边角问题多、资料少 |
+| 手写 SQL + asyncpg | 不选 | 表少时也行，但迁移、关联查询、改表都要自己管 |
+| Tortoise ORM / peewee | 不选 | 生态和迁移能力不如 SQLAlchemy + Alembic |
+
+**两套表，各管各的**：
+
+- **Harness 的表**（会话记录、消息、分支、媒体）：`PostgresConversationStore` 首次使用时**自动建表**（前缀默认 `step_persistence`），**不要用 ORM 去动**，Alembic 也不管。
+- **我们的业务表**（用户、会话元信息、运行记录、文件、审批、审计）：SQLAlchemy 模型 + Alembic 迁移。
+- 两者用**同一个 PostgreSQL 库**；Harness 要 asyncpg 连接池，ORM 用 SQLAlchemy 自己的 asyncpg 连接池，两个池连同一个库即可。
+
+## 3. 目录结构（`backend/`）
+
+```
+backend/
+├── pyproject.toml
+├── alembic.ini
+├── alembic/
+│   └── versions/                 # 迁移脚本（自动生成 + 手改）
+├── app/
+│   ├── main.py                   # FastAPI 实例、lifespan（建连接池/Agent）、路由挂载、异常处理
+│   ├── config.py                 # pydantic-settings 读 .env
+│   ├── db.py                     # asyncpg 池 + SQLAlchemy async engine/session
+│   ├── models.py                 # ORM 表定义
+│   ├── schemas.py                # Pydantic 请求/响应模型
+│   ├── api/
+│   │   ├── chat.py               # POST /api/conversations/{id}/chat（SSE）
+│   │   ├── conversations.py      # 会话增删查
+│   │   ├── files.py              # 上传 inputs、列出/下载 outputs
+│   │   └── health.py
+│   ├── services/
+│   │   ├── agent_service.py      # 装配 Agent：模型 + Coder + 各能力 + instructions
+│   │   ├── conversation_service.py
+│   │   ├── run_service.py        # run 开始/结束落库、用量与成本
+│   │   ├── file_service.py       # 上传落盘、扫描 outputs、登记 files 表
+│   │   └── workspace_service.py  # 阶段 1 本地目录；阶段 2 换 Docker 沙箱
+│   ├── agents/
+│   │   ├── instructions.py       # 系统指令（design.md B1 的初稿）
+│   │   └── tools.py              # 自定义工具（如有）
+│   └── workers/                  # 阶段 3：后台运行（先留空）
+└── tests/
+```
+
+分层规则：**api 只做参数校验和调 service；service 写业务逻辑；models 只管表；Agent 装配集中在 `agents/` 和 `services/agent_service.py`**，不散落在路由里。
+
+## 4. 请求流程与骨架代码
+
+```
+浏览器 POST /api/conversations/{id}/chat
+  → api/chat.py：认证（阶段 1 固定 local 用户）→ 校验会话归属
+  → VercelAIAdapter.dispatch_request(...)：加载会话历史、运行 Agent、转成 SSE
+      → Agent（Coder + 能力）在 workspace 里调工具
+      → on_complete 回调：写 runs 表（tokens/成本/耗时）→ 扫描 outputs/ 登记 files 表
+  → SSE 流回到浏览器
+```
+
+`app/main.py` 骨架：
+
+```python
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+import asyncpg
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+from pydantic_ai_harness.conversation_store import PostgresConversationStore
+
+from app.config import settings
+from app.api import chat, conversations, files, health
+from app.services.agent_service import build_agent
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    pool = await asyncpg.create_pool(settings.database_dsn)          # 给 Harness 会话存储用
+    engine = create_async_engine(settings.sqlalchemy_url)            # 给 SQLAlchemy ORM 用
+    app.state.pg_pool = pool
+    app.state.session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    app.state.conversation_store = PostgresConversationStore(pool=pool)
+    app.state.agent = build_agent(settings)                          # 模型 + Coder + 能力
+    yield
+    await pool.close()
+    await engine.dispose()
+
+app = FastAPI(lifespan=lifespan)
+for r in (chat.router, conversations.router, files.router, health.router):
+    app.include_router(r, prefix="/api")
+```
+
+`app/api/chat.py` 骨架：
+
+```python
+@router.post("/conversations/{conversation_id}/chat")
+async def chat(conversation_id: str, request: Request, user=Depends(current_user)):
+    return await VercelAIAdapter.dispatch_request(
+        request,
+        agent=request.app.state.agent,
+        sdk_version=6,
+        conversation_store=request.app.state.conversation_store,
+        conversation_scope=str(user.id),
+        conversation_id=conversation_id,
+        usage_limits=UsageLimits(request_limit=settings.request_limit),
+        on_complete=record_run_and_files,     # services/run_service.py
+    )
+```
+
+## 5. 关键行为约定（C 组）
+
+| 编号 | 事项 | 约定 |
+|---|---|---|
+| C1 | 错误格式 | REST 统一返回 `{"code": "...", "message": "..."}` + HTTP 状态码；SSE 流内错误走协议错误块 |
+| C2 | 新建会话时机 | 点"新建会话"立刻建空会话拿到 UUID；发首条消息后自动改标题；空会话可删 |
+| C3 | 文件上传规则 | 白名单 pdf / csv / xlsx / txt / md / png / jpg；单文件 ≤20MB；每会话 ≤10 个、累计 ≤200MB；存 `inputs/文件名`，重名加 `-2`；上传即登记 files 表 |
+| C4 | 同一会话并发 | 同时只允许一个 run：前端发送中禁用输入，后端内存锁兜底（单进程）；阶段 2 换 Redis/数据库锁 |
+| C5 | 阶段 1 的"停止" | 断开连接；runs 表标记 `cancelled`；本轮历史不保存，用户可重发 |
+
+> C6 成本记录见 design.md §8；C7 启动顺序见本文 §10.5。
+
+## 6. 配置与密钥（`.env`）
+
+用 `pydantic-settings` 定义 `Settings` 类，启动时校验必填项，缺了直接报"缺哪个变量"。
+
+| 变量 | 示例 | 说明 |
+|---|---|---|
+| `DEEPSEEK_API_KEY` | `sk-...` | 模型 key，只留在后端 |
+| `DATABASE_URL` | `postgresql+asyncpg://app:app@postgres:5432/workbench` | 数据库连接（Harness 的 asyncpg DSN 由它去掉 `+asyncpg` 得到） |
+| `DEFAULT_MODEL` | `deepseek:deepseek-chat` | 默认模型 |
+| `REQUEST_LIMIT` | `200` | 单次运行最多请求模型的次数（别用默认 50） |
+| `DAILY_BUDGET_USD` | `2.0` | 每用户每日预算 |
+| `WORKSPACE_ROOT` | `/data/workspaces` | 阶段 1 本地工作区根目录 |
+| `MAX_UPLOAD_MB` | `20` | 上传大小上限 |
+
+规则：`.env` 权限 600、进 `.gitignore`、不进镜像、不打印日志、代码里不出现 key（G2）。
+
+## 7. 依赖清单（`backend/pyproject.toml`）
+
+```toml
+[project]
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic-settings",
+    "sqlalchemy[asyncio]",
+    "asyncpg",
+    "alembic",
+    "python-multipart",
+    "pydantic-ai-slim[openai,ui]",                       # openai 包同时支撑 DeepSeek 兼容接口；ui 提供 VercelAIAdapter
+    "pydantic-ai-harness[coder,researcher,skills,cli]",  # 锁版本（0.82.x）
+    "logfire",
+    # B4：给 Agent 干活用的常用库
+    "pandas", "matplotlib", "openpyxl", "python-docx", "pypdf", "beautifulsoup4", "requests",
+]
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "httpx", "ruff", "pyright"]
+```
+
+## 8. Docker 里也用 uv
+
+镜像文件放回各自目录：`backend/Dockerfile`、`frontend/Dockerfile`；只有 nginx 配置放 `deploy/nginx/nginx.conf`（由 compose 以只读卷挂进 nginx 容器，改完 `docker compose restart nginx` 生效）。根目录 `docker-compose.yml` 统一编排。
+
+镜像构建不用 `pip install`，直接 `uv sync --frozen` 按 `uv.lock` 装：
+
+```dockerfile
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
+FROM python:3.13.18-slim
+COPY --from=uv /uv /bin/uv
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev
+COPY . .
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+```
+
+> `uv` 负责装包和锁版本；它创建的隔离目录就是项目里的 `.venv/`（venv 是目录格式，不是另一个工具）。本机 `uv sync` / `uv add`，容器里 `uv sync --frozen`。
+
+## 9. 数据库设计（PostgreSQL）
+
+### 9.1 总原则
+
+- 主键统一 UUID（`gen_random_uuid()`，PostgreSQL 13+ 内置）；时间统一 `timestamptz`（UTC）；金额 `numeric(12,6)` 美元。
+- 状态用 `text + CHECK`，不用数据库 enum；表名小写下划线、复数；JSONB 只用在确实不固定的地方（审批参数、审计详情）。
+
+### 9.2 Harness 自动管理的表（不要用 ORM 动）
+
+`PostgresConversationStore(pool=..., table="step_persistence")` 首次使用时自动建表：
+
+- `step_persistence_conv_records` —— 会话记录（conversation_id、scope、title、metadata、revision、head_id）
+- `step_persistence_conv_entries` —— 消息树节点（分支结构）
+- `step_persistence_conv_messages` —— 消息正文（按内容去重）
+- `step_persistence_conv_branches` —— 各分支末端
+- `step_persistence_media` —— 大块媒体外置存储
+
+阶段 3 的 `PostgresStepStore`、预算的 `PostgresSpendStore` 也各自建表。**Alembic 不管这些表，ORM 也不映射它们。**
+
+### 9.3 业务表（阶段 1 建 4 张）
+
+```sql
+CREATE TABLE users (
+    id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    email         text UNIQUE,                               -- 阶段 1 可空
+    password_hash text,                                      -- 阶段 2 起必填
+    display_name  text NOT NULL DEFAULT '',
+    role          text NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+    is_active     boolean NOT NULL DEFAULT true,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    updated_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE conversations (
+    id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),   -- 同时作为 Harness store 的 conversation_id
+    user_id       uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id    uuid,                                         -- 预留：阶段 4 项目制
+    title         text NOT NULL DEFAULT '新会话',
+    model         text NOT NULL,                                -- 如 deepseek:deepseek-chat
+    agent_kind    text NOT NULL DEFAULT 'general' CHECK (agent_kind IN ('general')),
+    workspace_ref text,                                         -- 阶段 1：本地目录名；阶段 2：沙箱引用
+    status        text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
+    last_run_at   timestamptz,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    updated_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_conversations_user ON conversations (user_id, updated_at DESC);
+
+CREATE TABLE runs (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    user_id         uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status          text NOT NULL DEFAULT 'running'
+                    CHECK (status IN ('running', 'succeeded', 'failed', 'cancelled')),
+    model           text NOT NULL,
+    steps           integer NOT NULL DEFAULT 0,                 -- 模型请求次数
+    input_tokens    bigint NOT NULL DEFAULT 0,
+    output_tokens   bigint NOT NULL DEFAULT 0,
+    cost_usd        numeric(12,6) NOT NULL DEFAULT 0,
+    duration_ms     integer,
+    error_code      text,                                       -- model_timeout / budget_exceeded / tool_error ...
+    error_message   text,
+    trace_id        text,                                       -- Logfire / OTel trace
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    finished_at     timestamptz
+);
+CREATE INDEX idx_runs_conversation ON runs (conversation_id, created_at DESC);
+CREATE INDEX idx_runs_user_time ON runs (user_id, created_at DESC);   -- 算每日花费
+
+CREATE TABLE files (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    run_id          uuid REFERENCES runs(id) ON DELETE SET NULL,   -- 产出文件属于哪次 run
+    kind            text NOT NULL CHECK (kind IN ('input', 'output')),
+    path            text NOT NULL,                                 -- inputs/a.csv / outputs/report.md
+    filename        text NOT NULL,                                 -- 展示名
+    mime            text NOT NULL DEFAULT 'application/octet-stream',
+    size_bytes      bigint NOT NULL DEFAULT 0,
+    sha256          text,
+    storage_key     text,                                          -- 阶段 2 对象存储 key；阶段 1 为 NULL
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (conversation_id, kind, path)
+);
+CREATE INDEX idx_files_conversation ON files (conversation_id, kind, created_at);
+```
+
+### 9.4 阶段 2 加的表
+
+```sql
+CREATE TABLE approvals (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    run_id          uuid REFERENCES runs(id) ON DELETE SET NULL,
+    tool_call_id    text NOT NULL,
+    tool_name       text NOT NULL,
+    tool_args       jsonb NOT NULL DEFAULT '{}'::jsonb,
+    decision        text NOT NULL CHECK (decision IN ('approved', 'denied', 'expired')),
+    decided_by      uuid REFERENCES users(id) ON DELETE SET NULL,
+    decided_at      timestamptz,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (tool_call_id)
+);
+CREATE INDEX idx_approvals_conversation ON approvals (conversation_id, created_at DESC);
+
+CREATE TABLE audit_logs (
+    id              bigserial PRIMARY KEY,
+    user_id         uuid REFERENCES users(id) ON DELETE SET NULL,
+    conversation_id uuid,
+    action          text NOT NULL,                 -- conversation.delete / approval.approved / file.download ...
+    detail          jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_audit_user_time ON audit_logs (user_id, created_at DESC);
+CREATE INDEX idx_audit_action_time ON audit_logs (action, created_at DESC);
+```
+
+### 9.5 阶段 4 预留（现在不建）
+
+- `projects(id, user_id, name, created_at, updated_at)`；`conversations.project_id` 到时候加外键。
+- `feedback(id, conversation_id, run_id, message_id, rating, comment, created_at)`。
+
+### 9.6 关系图
+
+```mermaid
+erDiagram
+    users ||--o{ conversations : owns
+    conversations ||--o{ runs : has
+    conversations ||--o{ files : has
+    runs ||--o{ files : produces
+    conversations ||--o{ approvals : has
+    users ||--o{ approvals : decides
+    users ||--o{ audit_logs : triggers
+```
+
+### 9.7 和 Harness 表的衔接
+
+- **新建会话**：`INSERT INTO conversations` 拿 UUID → 前端拿它当会话 `id` → 发消息时作为 `conversation_id`，并传 `conversation_scope = user_id` 给 `VercelAIAdapter`。会话正文/分支由 store 自动保存。
+- **一轮结束（`on_complete`）**：`result.usage()` 写进 `runs`；扫描 workspace 的 `outputs/` 与 `files` 对账（新增/更新/删除）；更新 `conversations.last_run_at`。
+- **标题**：阶段 1 用 `conversations.title`（默认"新会话"，发首条消息后取前 20 字）；之后可用适配器 `infer_name` 自动起标题再回写。
+- **删除会话**：删 `conversations`（级联 runs / files / approvals）→ 调 `store.delete` 删 Harness 表 → 删 workspace 目录（阶段 2 是删沙箱）。
+- **预算**：`SpendLimits` 用 `PostgresSpendStore`（自己建表）；`runs.cost_usd` 只用于展示和统计，不参与扣减。
+
+### 9.8 SQLAlchemy 模型示例（conversations）
+
+```python
+import uuid
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, Text, func, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=text("gen_random_uuid()"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    title: Mapped[str] = mapped_column(Text, default="新会话")
+    model: Mapped[str] = mapped_column(Text)
+    agent_kind: Mapped[str] = mapped_column(Text, default="general")
+    workspace_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(Text, default="active")
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+```
+
+其余三张表（`User`、`Run`、`File`）按上面 DDL 一一对应写。
+
+### 9.9 常用查询
+
+```sql
+-- 会话列表
+SELECT id, title, model, last_run_at, updated_at
+FROM conversations
+WHERE user_id = $1 AND status = 'active'
+ORDER BY updated_at DESC
+LIMIT 50;
+
+-- 用户今天花了多少
+SELECT COALESCE(SUM(cost_usd), 0) AS today_cost
+FROM runs
+WHERE user_id = $1 AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC');
+
+-- 某个会话的交付物
+SELECT id, filename, path, mime, size_bytes, created_at
+FROM files
+WHERE conversation_id = $1 AND kind = 'output'
+ORDER BY path;
+```
+
+**数据库访问方式**：`get_session()` 依赖注入给每个请求一个 `AsyncSession`；一次写操作一个事务；改表流程 = 改 `models.py` → `alembic revision --autogenerate` → 检查脚本 → `alembic upgrade head`；启动应用时不自动改表（部署时跑）。
+
+## 10. 部署（nginx + Docker Compose）
+
+### 10.1 服务清单（E1）
+
+| 服务 | 端口 | 作用 |
+|---|---|---|
+| nginx | 对外 80（443 阶段 2 再加） | 托管前端静态文件（`dist/`）+ 把 `/api/` 反代到 `backend:8000`；**唯一对外暴露端口的服务** |
+| backend | 8000（仅 Docker 内网） | FastAPI + Uvicorn |
+| postgres | 5432（仅 Docker 内网） | 唯一数据库 |
+
+三个服务都在自定义 bridge 网络 `pydantic-ai` 里（compose 里用 `name: pydantic-ai` 固定网络名，不带项目前缀），互相用服务名访问（`postgres:5432`、`backend:8000`），`postgres` / `backend` 不映射宿主端口。HTTPS 配置以注释形式放在 `deploy/nginx/nginx.conf` 里，阶段 2 启用 443 时再把端口映射加回来。
+
+命名卷：`pgdata`（固定名 `pydantic-ai_pgdata`，数据库数据）、`workspaces`（固定名 `pydantic-ai_workspaces`，阶段 1 工作区目录）（E4）。
+
+规范要点（都已落到 `docker-compose.yml`）：顶层 `name: pydantic-ai`；数据库账号密码只放 `.env` 的 `POSTGRES_*`，`DATABASE_URL` 用变量拼接；backend 有 healthcheck（Python 探 `/api/health`），nginx `depends_on` 等 backend 健康后再启动；三个服务日志 `json-file` 限 10m×3；基础镜像固定小版本；nginx 挂载整个 `deploy/nginx` 目录而不是单个文件；构建镜像显式命名 `pydantic-ai-backend:local` / `pydantic-ai-frontend:local`。
+
+### 10.2 docker-compose 示意
+
+```yaml
+name: pydantic-ai
+x-logging: &default-logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
+      POSTGRES_DB: ${POSTGRES_DB:-workbench}
+    volumes:
+      - pgdata:/var/lib/postgresql  # postgres:18 的 PGDATA 在下一级目录
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app} -d ${POSTGRES_DB:-workbench}"]
+      interval: 5s
+      retries: 12
+    networks: [workbench]
+    expose: ["5432"]
+    logging: *default-logging
+
+  backend:
+    build: ./backend
+    image: pydantic-ai-backend:local
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-workbench}
+      WORKSPACE_ROOT: /data/workspaces
+    volumes:
+      - workspaces:/data/workspaces
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 5s
+      retries: 12
+      start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [workbench]
+    expose: ["8000"]
+    logging: *default-logging
+
+  nginx:
+    build: ./frontend
+    image: pydantic-ai-frontend:local
+    ports:
+      - "80:80"          # 443 阶段 2 上 HTTPS 时再加
+    volumes:
+      - ./deploy/nginx:/etc/nginx/conf.d:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [workbench]
+    logging: *default-logging
+
+networks:
+  workbench:
+    name: pydantic-ai
+    driver: bridge
+
+volumes:
+  pgdata:
+    name: pydantic-ai_pgdata
+  workspaces:
+    name: pydantic-ai_workspaces
+```
+
+### 10.3 nginx 关键配置（E2）
+
+```nginx
+server {
+    listen 80;
+    client_max_body_size 25m;
+
+    location /api/ {
+        proxy_pass http://backend:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;          # SSE 必须关，否则打字机效果会消失
+        proxy_read_timeout 3600s;
+    }
+
+    location / {
+        root /usr/share/nginx/html;
+        try_files $uri $uri/ /index.html;
+    }
+}
+```
+
+### 10.4 镜像与配置（E3–E5）
+
+- backend 镜像：`backend/Dockerfile`，`python:3.13.18-slim` + `uv:0.14.0` 多阶段（见 §8）。
+- frontend 镜像：`frontend/Dockerfile`，`node:22.24-alpine` 构建 `dist/` → 拷进 `nginx:1.31.11-alpine`；nginx 配置由 compose 只读挂载整个 `deploy/nginx` 目录（E3）。
+- `.env` 用 `env_file` 注入，不进镜像（E4）。
+- 本地访问 `http://localhost`，不做 HTTPS；阶段 2 上线再加 443 端口映射与证书（E5）。
+
+### 10.5 启动顺序（C7）
+
+postgres 健康检查通过 → backend 启动脚本先 `alembic upgrade head` 再起 uvicorn（已写进 §8 的 CMD）→ nginx 依赖 backend。
+
+## 11. 测试与代码质量
+
+- **单元测试**：service 层逻辑；Agent 流程用 `TestModel(custom_output_text=...)` 或 `FunctionModel` 离线跑，不花 API key。
+- **接口测试**：`httpx.AsyncClient(transport=ASGITransport(app=app))` 调 `/api/*`。
+- **数据库测试**：同一个 PostgreSQL 里建 `workbench_test` 库，每个用例事务回滚；不 mock 数据库。
+- **常用命令**：`uv sync`、`uv run uvicorn app.main:app --reload`、`uv run pytest`、`uv run ruff check . && uv run ruff format .`、`uv run pyright`。
+
+## 12. 阶段 1 后端任务顺序
+
+1. `backend/` 骨架 + `config.py` + `db.py`（asyncpg 池、SQLAlchemy engine、会话依赖）。
+2. `models.py` + 第一版 Alembic 迁移（建 users / conversations / runs / files，插入 local 用户）。
+3. `agents/instructions.py` + `services/agent_service.py`（DeepSeek + Coder + WebSearch + WebFetch + Permissions + SpendLimits）。
+4. `api/conversations.py`、`api/chat.py`（接 `VercelAIAdapter`，先跑通流式文字）。
+5. `api/files.py`（上传到 `inputs/`；列出/下载 `outputs/`，含 zip 打包）+ `run_service.py` 落库。
+6. `docker-compose.yml` + nginx 配置 + 前端镜像（postgres + backend + nginx）。

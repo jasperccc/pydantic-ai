@@ -1,0 +1,42 @@
+# AGENTS.md · 通用任务工作台
+
+给所有 coding agent 的项目约定。动手前先读 `docs/README.md`（一页纸），再按需读对应文档。
+
+## 文档地图
+
+- `docs/design.md` —— 产品交互约定（A）、Agent 行为（B）、成本、失败、安全（G）、验收（F）
+- `docs/roadmap.md` —— 阶段 0–4，当前做哪一期看这里
+- `docs/backend.md` —— Python 工程、数据库表 DDL、部署（nginx / Docker）
+- `docs/frontend.md` —— 界面规范（tokens、组件、交互、动效、质量门禁）—— **写任何前端代码前必读**
+- `docs/decisions.md` —— 唯一决策记录；不要擅自违反，要改先改这里并记变更
+- `docs/archive/` —— 旧版文档备份，不要参考
+- `deploy/` —— 只放 `nginx/nginx.conf`（compose 只读挂载进 nginx 容器）；`Dockerfile` 仍在 `backend/`、`frontend/` 各自目录里
+
+## 硬性规则
+
+- 包管理只用 **uv**（后端）和 **npm**（前端，锁文件 `package-lock.json`；本机 pnpm 装依赖会报 EIO，不要用 pnpm / yarn / bun）。
+- 不提交、不打印 `.env` 与任何密钥；日志不打印 key。
+- 一个事实只写在一个文档里；改行为先改文档。
+- 阶段 1 只做单用户（`user_id="local"`）、本地 `LocalWorkspace`、固定 DeepSeek 模型；其它功能看 `docs/roadmap.md` 的"明确不做"。
+- 会话历史/分支由 Harness 的 `PostgresConversationStore` 管理，不要用 ORM 去动 Harness 自动建的表（前缀 `step_persistence`）。
+
+## 前端质量门禁
+
+1. 写前对照 `docs/frontend.md` 的 tokens 与组件规范，并参考 `.skills/frontend-design/SKILL.md`。
+2. 写完运行 `npx impeccable detect frontend/src/`（0 条 P0/P1 才算过）并对照 `.skills/web-design-guidelines/SKILL.md` 自查。
+3. 禁止：紫色渐变、霓虹光晕、玻璃拟态满屏、emoji 图标、卡片套卡片、`transition: all`、用 Inter 渲染中文。
+
+## 常用命令
+
+```bash
+# 后端
+cd backend && uv sync && uv run uvicorn app.main:app --reload --port 8000
+cd backend && uv run pytest
+
+# 前端
+cd frontend && npm ci && npm run dev         # http://localhost:5173，/api 代理到 8000
+cd frontend && npm run build
+
+# 一键起整套（nginx + backend + postgres）
+docker compose up -d --build                 # http://localhost
+```

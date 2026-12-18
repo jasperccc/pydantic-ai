@@ -1,0 +1,84 @@
+name: pydantic-ai
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
+      POSTGRES_DB: ${POSTGRES_DB:-workbench}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app} -d ${POSTGRES_DB:-workbench}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - workbench
+    expose:
+      - "5432"
+    logging: *default-logging
+
+  backend:
+    build: ./backend
+    image: pydantic-ai-backend:local
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # 账号密码只从 .env 的 POSTGRES_* 来，不在两处重复写
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-workbench}
+      WORKSPACE_ROOT: /data/workspaces
+    volumes:
+      - workspaces:/data/workspaces
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - workbench
+    expose:
+      - "8000"
+    logging: *default-logging
+
+  nginx:
+    build: ./frontend
+    image: pydantic-ai-frontend:local
+    restart: unless-stopped
+    ports:
+      # 只有 nginx 对外暴露端口；postgres / backend 只在 Docker 内网可达
+      # 阶段 2 上 HTTPS 时再加 "443:443" 并在 deploy/nginx/nginx.conf 里启用 443 server
+      - "80:80"
+    volumes:
+      # 挂整个目录而不是单个文件：避免宿主机编辑器替换文件导致容器内挂载失效
+      - ./deploy/nginx:/etc/nginx/conf.d:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - workbench
+    logging: *default-logging
+
+networks:
+  workbench:
+    name: pydantic-ai
+    driver: bridge
+
+volumes:
+  pgdata:
+    # 沿用已有卷名，固定下来且不丢现有数据
+    name: pydantic-ai_pgdata
+  workspaces:
+    name: pydantic-ai_workspaces

@@ -1,0 +1,122 @@
+import { useEffect, useRef } from 'react'
+import { ArrowUp, FileText, Loader2, Paperclip, Square } from 'lucide-react'
+import type { AppConfig, FileItem } from '../lib/types'
+import { formatBytes } from '../lib/utils'
+
+export function Composer({
+  value,
+  onChange,
+  onSubmit,
+  onStop,
+  onUpload,
+  busy,
+  uploading,
+  config,
+  inputFiles,
+}: {
+  value: string
+  onChange: (v: string) => void
+  onSubmit: () => void
+  onStop: () => void
+  onUpload: (file: File) => void
+  busy: boolean
+  uploading: boolean
+  config: AppConfig | null
+  inputFiles: FileItem[]
+}) {
+  const taRef = useRef<HTMLTextAreaElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const el = taRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+  }, [value])
+
+  const canSend = value.trim().length > 0 && !busy
+
+  return (
+    <div className="mx-auto w-full max-w-[760px] px-6 pb-5">
+      {inputFiles.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {inputFiles.map((f) => (
+            <span
+              key={f.id}
+              className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-[12px] text-text-2"
+            >
+              <FileText size={12} className="shrink-0 text-text-3" />
+              <span className="truncate">{f.filename}</span>
+              <span className="shrink-0 text-text-3">{formatBytes(f.size_bytes)}</span>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-border bg-bg px-4 pb-2.5 pt-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] duration-150 focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--accent-soft)]">
+        <textarea
+          ref={taRef}
+          rows={1}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              if (canSend) onSubmit()
+            }
+          }}
+          placeholder="描述你的任务，或先上传文件…"
+          aria-label="输入消息"
+          className="max-h-[160px] min-h-[24px] w-full resize-none bg-transparent text-[14px] leading-6 text-text outline-none placeholder:text-text-3"
+        />
+        <div className="mt-2 flex items-center justify-between">
+          <div className="flex items-center gap-1">
+            <input
+              ref={fileRef}
+              type="file"
+              className="hidden"
+              accept={config?.allowed_extensions.join(',')}
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) onUpload(f)
+                e.target.value = ''
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              disabled={uploading || busy}
+              aria-label="上传文件"
+              title={config ? `上传文件（单个 ≤ ${config.max_upload_mb}MB）` : '上传文件'}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text disabled:opacity-40"
+            >
+              {uploading ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
+            </button>
+            <span className="ml-1 hidden text-[12px] text-text-3 sm:inline">Enter 发送 · Shift+Enter 换行</span>
+          </div>
+          {busy ? (
+            <button
+              type="button"
+              onClick={onStop}
+              aria-label="停止生成"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-bg text-text transition-colors duration-150 hover:bg-surface-2"
+            >
+              <Square size={12} className="fill-current" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSubmit}
+              disabled={!canSend}
+              aria-label="发送"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-text text-bg transition-opacity duration-150 hover:opacity-90 disabled:opacity-25"
+            >
+              <ArrowUp size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+      <p className="mt-2 text-center text-[12px] text-text-3">Agent 会实际读写工作区文件并执行命令；危险操作会先请你确认。</p>
+    </div>
+  )
+}
