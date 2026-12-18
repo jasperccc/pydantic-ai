@@ -1,0 +1,8 @@
+export const queryKeys = {
+  config: ['config'] as const,
+  conversations: ['conversations'] as const,
+  conversation: (id: string) => ['conversation', id] as const,
+  messages: (id: string) => ['messages', id] as const,
+  files: (id: string) => ['files', id] as const,
+  fileText: (fileId: string) => ['fileText', fileId] as const,
+}

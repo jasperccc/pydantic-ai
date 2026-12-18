@@ -30,24 +30,61 @@ npx skills add https://github.com/vercel-labs/agent-skills --skill web-design-gu
 npx impeccable detect frontend/src/
 ```
 
-## 3. 组件与依赖选型
+## 3. 目录结构与状态规则（当前实现）
 
-| 用途 | 选型 | 说明 |
+```
+frontend/src/
+├── main.tsx / App.tsx        # 入口；App = QueryClientProvider + ErrorBoundary + AppShell
+├── index.css                 # 设计 tokens（亮/暗）、字体、动画、Markdown 样式
+├── api/                      # 只负责 HTTP：client.ts（ApiError / request / errorMessage）
+│                             # config.ts / conversations.ts / files.ts / types.ts
+├── queries/                  # TanStack Query：keys.ts + useConfig / useConversations /
+│                             # useConversation / useConversationMessages / useFiles / useUploadFile / useFileText
+├── hooks/                    # 组件无关逻辑：useActiveConversation（URL ?c= 同步）、
+│                             # useAutoScroll、useChatSession（useChat + 结束后刷新）
+├── lib/                      # 纯函数：utils（cn）、format、parts、csv（均配 *.test.ts）
+└── components/
+    ├── ui/                   # 无业务基础件：Button / IconButton / Spinner / ErrorState /
+    │                         # ErrorBanner / ConfirmDialog / ErrorBoundary
+    ├── layout/               # 三栏外壳：AppShell / Sidebar / TopBar
+    ├── chat/                 # ChatView / MessageList / MessageItem / Composer / Deliverables /
+    │                         # ToolTimeline / toolRenderers / DiffView / ApprovalCard /
+    │                         # ReasoningBlock / Markdown / EmptyState
+    └── workspace/            # WorkspacePanel / FileList / FilePreview / CsvTable
+```
+
+**依赖方向**：`components → hooks / queries → api`、`components → lib`；`api` 不 import `queries` / `components`，`queries` 不 import `components`，`lib` 不依赖 React。组件之间优先复用 `ui/`，跨功能复用走 `lib/` 或 `hooks/`。路径别名 `@/` 指向 `src/`（vite `resolve.alias` + tsconfig `paths`）。
+
+**三条状态规则**：
+
+1. **服务端状态只走 TanStack Query**，不要在组件里 `useEffect + fetch`。queryKey 统一在 `queries/keys.ts`：`['config']`、`['conversations']`、`['conversation', id]`、`['messages', id]`、`['files', id]`、`['fileText', fileId]`。写操作走 `useMutation`，成功后更新或 invalidate 对应 key。会话列表为空时由 `fetchConversations` 自动建一个，不额外写启动 effect。
+2. **流式对话只认 `useChat`**（封装在 `hooks/useChatSession.ts`）：消息数组由 `useChat` 持有，不放进 Query 缓存；`onFinish` 只 invalidate `conversations` / `conversation(id)` / `files(id)`，**不 invalidate `messages`**。`useConversationMessages` 用 `gcTime: 0`，离开会话即丢缓存，切回来重新拉取，避免把旧初始消息喂给 `useChat`。
+3. **UI 状态留在组件局部**：当前会话 ID 由 `useActiveConversation` 同步到 URL `?c=`（可刷新/分享）；侧栏与工作区开关、选中文件、输入框、拖拽态都是局部 `useState`，不进全局 store。
+
+**改前端时**：新增接口先写 `api/*.ts`，再加 `queries` hook，最后在组件里用；新增工具渲染分支改 `components/chat/toolRenderers.tsx`；纯函数放 `lib/` 并补 `vitest` 单测（`npm test`）。
+
+## 4. 组件与依赖选型
+
+> 下表是选型记录；「实际」列是当前代码的真实情况。
+
+| 用途 | 选型 | 实际 |
 |---|---|---|
-| 基础组件 | **shadcn/ui**（Radix + Tailwind） | 源码拷进项目可改；无障碍和键盘交互开箱可用 |
-| AI 对话组件 | **AI Elements**（Vercel，基于 shadcn/ui） | Conversation、Message、PromptInput、Attachments、Reasoning、ChainOfThought、Shimmer、Tool、Terminal、CodeBlock、Confirmation（审批）、Task、Plan、Queue、Sources、Artifact、FileTree、WebPreview、ModelSelector、Context、Suggestion。已并入 shadcn/ui 体系，源码进项目 |
-| 流式 Markdown | **streamdown**（Vercel）+ `remark-gfm` + Shiki | 未闭合代码块/表格不会闪；代码高亮 |
-| 动效 | **motion** | 只做布局过渡、展开/收起、进出场；能用 CSS 就用 CSS |
-| 图标 | **lucide-react** | 尺寸 14 / 16 / 20，描边 1.5–1.75，不混用 |
-| 字体 | **Geist + Geist Mono**（`@fontsource-variable/geist`） | 中文走系统栈：PingFang SC / HarmonyOS Sans SC / Noto Sans SC / Microsoft YaHei |
-| 分栏 | **react-resizable-panels** | 左会话栏 / 中间对话 / 右工作区，可拖拽可折叠 |
-| 长列表 | **@tanstack/react-virtual** | 消息多时虚拟滚动（阶段 2 再加） |
-| 提示 | **sonner** | 轻提示；错误不用 alert |
-| 命令面板 | **cmdk** | 阶段 2 做 ⌘K 新建会话/切换模型 |
+| 基础组件 | shadcn/ui（Radix + Tailwind） | 未引入，手写在 `components/ui/`（Button / IconButton / Spinner / ErrorState / ErrorBanner / ConfirmDialog / ErrorBoundary） |
+| AI 对话组件 | AI Elements（Vercel） | 未引入，按同样思路手写在 `components/chat/`（MessageItem、Composer、ToolTimeline、ApprovalCard、Deliverables 等） |
+| 服务端状态 | TanStack Query | 已用 `@tanstack/react-query`，见 §3 |
+| 流式 Markdown | streamdown（Vercel） | 已用 `streamdown`（`components/chat/Markdown.tsx`） |
+| 动效 | motion | 已移除；只用 CSS 动画（`index.css` 的 `animate-fade-up` / `animate-shimmer`） |
+| 图标 | lucide-react | 已用，尺寸 12–16 |
+| 字体 | Geist + Geist Mono（`@fontsource-variable/geist`） | 已用；中文走系统栈 |
+| 分栏 | react-resizable-panels | 已移除；三栏固定宽度（260 / 自适应 / 380），可折叠 |
+| 单元测试 | vitest | 已用，覆盖 `lib/` 纯函数（`npm test`） |
+| 长列表 | @tanstack/react-virtual | 阶段 2 再加 |
+| 提示 | sonner | 已用；错误不用 alert |
+| 命令面板 | cmdk | 阶段 2 做 ⌘K 新建会话/切换模型 |
 
-**U1 渲染依赖**：streamdown + remark-gfm + Shiki、motion、lucide、Geist 字体。**U6 类型**：手写少量 TS 类型，不引入 OpenAPI 代码生成。
+**U1 渲染依赖**：streamdown、lucide、Geist 字体。**U6 类型**：手写少量 TS 类型（`api/types.ts`），不引入 OpenAPI 代码生成。
 
-## 4. 设计 Tokens（直接照这个写 CSS 变量）
+## 5. 设计 Tokens（直接照这个写 CSS 变量）
 
 **颜色 · 亮色**（阶段 1 主用）
 
@@ -82,7 +119,7 @@ npx impeccable detect frontend/src/
 
 **布局尺寸**：顶栏 48px；左会话栏 260px（可折叠）；右工作区 380px（可折叠）；中间对话流居中最大 760px；侧边栏条目高 32px；输入框最小高 56px、最大 200px 自适应；发送/停止按钮 32px 圆形。
 
-## 5. 页面与组件规范
+## 6. 页面与组件规范
 
 **整体布局（三栏）**
 
@@ -106,14 +143,14 @@ npx impeccable detect frontend/src/
 - **三态规范**：每个异步区域都要有 加载（骨架屏，延迟 150–300ms 出现、至少显示 300–500ms 防闪）/ 空 / 失败（原因 + 下一步按钮）；不要只留转圈。
 - **U5 断线处理（阶段 1）**：显示"连接断开，点此重试"并重发上一条；阶段 3 再做自动重连。
 
-## 6. 动效规范
+## 7. 动效规范
 
 - 时长：悬停/按下 120ms；展开/收起 180ms；面板折叠 220ms；新消息进场 180ms；缓动 `cubic-bezier(0.2, 0, 0, 1)`。
 - 只动 `opacity` / `transform`（高度用 Motion layout 或 grid 行过渡）；**禁止 `transition: all`**。
 - 会动：新消息淡入上移 4px、工具卡片展开、审批卡片出现、侧栏折叠、按钮按下 scale 0.98、shimmer。不动：正文逐字跳动、视差、背景光晕。
 - `prefers-reduced-motion: reduce` 时全部退化为瞬时切换。
 
-## 7. 质量门禁（每个界面都这么过）
+## 8. 质量门禁（每个界面都这么过）
 
 1. **写前**：对照 tokens 和组件规范；新页面先写 5 行设计计划（版式、层级、强调点）。
 2. **写后截图**：阶段 1 截 1440×900（亮色）、1280×800、768 宽三张；阶段 2 起加 1440 暗色一张。逐张自查：对齐、溢出、焦点环、对比度、空/错状态。
@@ -121,11 +158,14 @@ npx impeccable detect frontend/src/
 4. **人工过一遍**：`/impeccable critique` 打分并按优先级修，`/impeccable polish` 做最终打磨。
 5. **阶段 2 起**：`impeccable detect` 进 CI，前端改动必须过。
 
-## 8. 阶段 1 前端落地顺序
+## 9. 阶段 1 前端实现状态
 
-1. 初始化 Vite + React + TS + Tailwind，写入 §4 的 CSS 变量（亮/暗两套）和字体。
-2. 装 shadcn/ui 基础件（button、input、textarea、tooltip、dropdown、dialog、tabs、scroll-area、sonner）+ AI Elements 的 conversation / message / prompt-input / reasoning / tool / confirmation / artifact / file-tree / code-block / terminal / sources。
-3. 搭三栏布局外壳（react-resizable-panels），先做亮色。
-4. 对话流：`useChat` 接 `/api/chat`，streamdown 渲染；工具卡片先做 7 种（shell、write_file、edit_file、read_file、grep、web_search、delegate_task）；审批卡片；产物卡片。
-5. 空状态、骨架屏、错误态、断线重试。
-6. 截图 + `impeccable detect` + web-design-guidelines 审查，修完才算阶段 1 前端完成。
+阶段 1 前端已落地，与最初设想的差异：
+
+- 未引入 shadcn/ui 与 AI Elements，基础件与对话组件均为手写（见 §3、§4）；`motion`、`react-resizable-panels` 已移除。
+- 三栏外壳固定宽度可折叠（`components/layout/AppShell.tsx`），未做拖拽分栏。
+- 对话流已接 `/api/conversations/{id}/chat`（AI SDK v6 `useChat` + `DefaultChatTransport`），工具时间线覆盖 `shell` / `write_file` / `edit_file` 专用渲染，其余工具走 `toolRenderers.tsx` 的 `default`。
+- 审批卡片、交付物、右侧文件列表/预览（md / txt / csv / 图片 / pdf）、拖拽上传、断线重试、空/加载/失败态均已实现；`ErrorBoundary` 兜底渲染异常。
+- 会话 ID 同步到 URL `?c=`，刷新后停留在原会话。
+- 单测：`cd frontend && npm test`（vitest，覆盖 `lib/`）。
+- 尚未做：消息虚拟滚动（阶段 2）、暗色切换开关（阶段 2）、⌘K 命令面板（阶段 2）、`impeccable detect` 进 CI（阶段 2）。

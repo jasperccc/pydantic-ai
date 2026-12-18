@@ -1,10 +1,9 @@
 import type { UIMessage } from 'ai'
-import { isToolPart } from '../lib/parts'
+import { isToolPart, type AnyPart } from '@/lib/parts'
 import { Markdown } from './Markdown'
 import { ReasoningBlock } from './ReasoningBlock'
 import { ToolTimeline } from './ToolTimeline'
 
-type AnyPart = Record<string, any>
 type Segment = { kind: 'tools'; parts: AnyPart[] } | { kind: 'part'; part: AnyPart }
 
 export function MessageItem({
@@ -63,11 +62,7 @@ export function MessageItem({
         const part = seg.part
         if (part.type === 'reasoning') {
           return (
-            <ReasoningBlock
-              key={i}
-              text={String(part.text ?? '')}
-              streaming={part.state === 'streaming'}
-            />
+            <ReasoningBlock key={i} text={String(part.text ?? '')} streaming={part.state === 'streaming'} />
           )
         }
         return (

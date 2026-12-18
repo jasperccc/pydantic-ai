@@ -20,7 +20,7 @@
 
 | 层 | 选型 |
 |---|---|
-| 前端 | Vite + React + TypeScript、Tailwind、shadcn/ui + AI Elements、`useChat`（AI SDK 6） |
+| 前端 | Vite + React + TypeScript、Tailwind、TanStack Query、`useChat`（AI SDK 6）；手写组件 + Streamdown |
 | 通信 | Vercel AI SDK 数据流：SSE，后端用 Pydantic AI 自带的 `VercelAIAdapter`，`sdk_version=6` |
 | 后端 | Python 3.13、uv、FastAPI + Uvicorn、SQLAlchemy 2.0（async）+ Alembic + asyncpg |
 | Agent | Pydantic AI + pydantic-ai-harness（0.82.x，锁版本）：`Coder` + WebSearch/WebFetch + Permissions + SpendLimits |
@@ -38,7 +38,7 @@
 - [x] 后端接口 + 真实 DeepSeek 模型验证：流式文字、`write_file` 产物、`shell rm` 审批（批准/拒绝）、历史恢复、runs 落库
 - [x] 前端 `tsc` / `vite build` 通过，本地 5173 页面已截图验证
 - [x] 后端单元测试 11 项通过；`Dockerfile` / `nginx.conf` / `docker-compose.yml` 已写好
-- [ ] **待你执行**：`docker compose up -d --build` 验证 `http://localhost`（本机直连 Docker Hub / PyPI 超时，我这边拉不下标准镜像）
+- [x] Docker Compose 已在本机启动并验证 `http://localhost`（nginx / backend / postgres 走内网 `pydantic-ai`）
 - [ ] 用真实任务跑一遍 T1–T5 验收（见 [roadmap.md](roadmap.md) 阶段 1 验收标准）
 
 ## 文档地图（按这个顺序读）
@@ -49,7 +49,7 @@
 | [roadmap.md](roadmap.md) | 分期路线：阶段 0–4 的目标、做什么、不做什么、验收标准 | 想知道"下一步做什么" |
 | [backend.md](backend.md) | Python 工程 + 数据库表 + 部署（nginx / Docker） | 写后端、建表、部署时查 |
 | [backend-architecture.md](backend-architecture.md) | 后端分层规则：api / services / repositories / models / dependencies / core / utils、事务边界、错误、测试 | 改后端代码前必读 |
-| [frontend.md](frontend.md) | 界面规范：设计 tokens、组件、交互、动效、质量门禁 | 写界面前必读 |
+| [frontend.md](frontend.md) | 界面规范 + 前端目录结构与状态规则：设计 tokens、组件、交互、动效、质量门禁 | 写界面前必读 |
 | [decisions.md](decisions.md) | **唯一决策记录**：全部已定/默认条目，想改哪条说编号 | 有异议时查 |
 | archive/ | 旧版文档备份，不参与日常阅读 | 不用看 |
 

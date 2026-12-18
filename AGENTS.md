@@ -8,7 +8,7 @@
 - `docs/roadmap.md` —— 阶段 0–4，当前做哪一期看这里
 - `docs/backend.md` —— Python 工程、数据库表 DDL、部署（nginx / Docker）
 - `docs/backend-architecture.md` —— 后端分层规则（api / services / repositories / models / dependencies / core / utils，事务、错误、测试、新增功能清单）—— **改后端代码前必读**
-- `docs/frontend.md` —— 界面规范（tokens、组件、交互、动效、质量门禁）—— **写任何前端代码前必读**
+- `docs/frontend.md` —— 界面规范 + 前端目录结构与状态规则（tokens、组件、交互、动效、质量门禁）—— **写任何前端代码前必读**
 - `docs/decisions.md` —— 唯一决策记录；不要擅自违反，要改先改这里并记变更
 - `docs/archive/` —— 旧版文档备份，不要参考
 - `deploy/` —— 只放 `nginx/nginx.conf`（compose 只读挂载进 nginx 容器）；`Dockerfile` 仍在 `backend/`、`frontend/` 各自目录里
@@ -37,6 +37,7 @@ cd backend && uv run pytest
 # 前端
 cd frontend && npm ci && npm run dev         # http://localhost:5173，/api 代理到 8000
 cd frontend && npm run build
+cd frontend && npm test                      # vitest（lib/ 纯函数）
 
 # 一键起整套（nginx + backend + postgres）
 docker compose up -d --build                 # http://localhost

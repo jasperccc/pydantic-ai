@@ -76,6 +76,7 @@
 | U4 | 产物面板：列表 + 预览 + 单个下载 + "全部下载"（后端打 zip） |
 | U5 | 断线处理：阶段 1 显示"连接断开，点此重试"并重发上一条；阶段 3 自动重连 |
 | U6 | 前端类型：手写少量 TS 类型，不引入 OpenAPI 代码生成 |
+| U7 | 前端目录与状态：`api · queries · hooks · lib · components/{ui,layout,chat,workspace}`，`@/` 指向 `src/`；服务端状态只走 TanStack Query（queryKey 在 `queries/keys.ts`），流式对话只走 `useChat`（`hooks/useChatSession.ts`），`onFinish` 只刷新会话列表/详情/文件、不刷新 messages；UI 状态留组件局部，当前会话 ID 同步 URL `?c=`；`lib/` 纯函数配 vitest 单测；不引入 shadcn/ui、AI Elements、motion、react-resizable-panels |
 
 ## 六、E 部署
 
@@ -109,3 +110,5 @@
 
 - 2026-12-18 初版：合并原 decisions.md 与 open-items.md；前端组 D 改名 U；A7/D19 明确"阶段 1 亮色为主、暗色 token 备好、开关阶段 2"。
 - 2026-12-18 后端分层调整（C8）：由 `api/application/domain/infra/core` + ports + UnitOfWork 改为按层扁平目录（参照课程项目），删掉 Protocol 端口与 UoW，service 直接拿 db 与 repo；API 路径、表结构、前端行为不变。
+- 2026-12-18 后端去掉 `api/v1` 中间层：路由直接放 `app/api/`，`api_router` 挂 `/api` 前缀。
+- 2026-12-18 前端架构调整（U7）：拆 `App.tsx` 为 `QueryClientProvider + ErrorBoundary + AppShell`，新增 `api / queries / hooks / ui / layout / chat / workspace` 分层；引入 `@tanstack/react-query` 与 `vitest`，移除未使用的 `motion`、`react-resizable-panels`；会话 ID 同步 URL `?c=`；`docs/frontend.md` §3/§4 已同步。

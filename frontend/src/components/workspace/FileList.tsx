@@ -1,0 +1,102 @@
+import { useMemo } from 'react'
+import { Download, File, FileImage, FileSpreadsheet, FileText, FolderOpen } from 'lucide-react'
+import type { FileItem } from '@/api/types'
+import { outputsZipUrl } from '@/api/files'
+import { cn } from '@/lib/utils'
+import { fileExt, formatBytes } from '@/lib/format'
+
+function FileIcon({ name }: { name: string }) {
+  const ext = fileExt(name)
+  if (['png', 'jpg', 'jpeg', 'svg'].includes(ext)) {
+    return <FileImage size={15} className="shrink-0 text-text-3" />
+  }
+  if (['csv', 'xlsx'].includes(ext)) {
+    return <FileSpreadsheet size={15} className="shrink-0 text-text-3" />
+  }
+  if (['md', 'txt', 'pdf'].includes(ext)) {
+    return <FileText size={15} className="shrink-0 text-text-3" />
+  }
+  return <File size={15} className="shrink-0 text-text-3" />
+}
+
+export function FileList({
+  conversationId,
+  files,
+  tab,
+  onTabChange,
+  onSelectFile,
+}: {
+  conversationId: string
+  files: FileItem[]
+  tab: 'output' | 'input'
+  onTabChange: (tab: 'output' | 'input') => void
+  onSelectFile: (id: string) => void
+}) {
+  const outputs = useMemo(() => files.filter((f) => f.kind === 'output'), [files])
+  const inputs = useMemo(() => files.filter((f) => f.kind === 'input'), [files])
+  const list = tab === 'output' ? outputs : inputs
+
+  return (
+    <>
+      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
+        <div className="flex rounded-lg bg-surface-2 p-0.5">
+          {(['output', 'input'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => onTabChange(t)}
+              className={cn(
+                'h-7 rounded-md px-3 text-[12.5px] transition-colors duration-150',
+                tab === t
+                  ? 'bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
+                  : 'text-text-2 hover:text-text',
+              )}
+            >
+              {t === 'output' ? `产物 ${outputs.length}` : `输入 ${inputs.length}`}
+            </button>
+          ))}
+        </div>
+        {outputs.length > 0 && (
+          <a
+            href={outputsZipUrl(conversationId)}
+            className="ml-auto flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text"
+          >
+            <Download size={14} />
+            全部下载
+          </a>
+        )}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        {list.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+            <FolderOpen size={20} className="text-text-3" />
+            <p className="mt-2 text-[13px] text-text-2">{tab === 'output' ? '还没有产物' : '还没有上传文件'}</p>
+            <p className="mt-1 text-[12px] leading-relaxed text-text-3">
+              {tab === 'output'
+                ? 'Agent 完成后，写到 outputs/ 的文件会出现在这里，可预览、可下载。'
+                : '在输入框左下角点回形针上传文件，文件会放到工作区的 inputs/ 目录。'}
+            </p>
+          </div>
+        ) : (
+          <ul className="space-y-0.5">
+            {list.map((f) => (
+              <li key={f.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectFile(f.id)}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150 hover:bg-surface-2"
+                >
+                  <FileIcon name={f.filename} />
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-text">{f.filename}</span>
+                  <span className="shrink-0 text-[12px] tabular-nums text-text-3">
+                    {formatBytes(f.size_bytes)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  )
+}

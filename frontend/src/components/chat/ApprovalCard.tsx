@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ShieldAlert } from 'lucide-react'
+import { Button } from '@/components/ui/Button'
 
 export function ApprovalCard({
   toolName,
@@ -37,22 +38,12 @@ export function ApprovalCard({
         {command}
       </pre>
       <div className="mt-3 flex items-center justify-end gap-2">
-        <button
-          type="button"
-          disabled={pending !== null}
-          onClick={() => respond(false)}
-          className="h-8 rounded-lg border border-border bg-bg px-3 text-[13px] text-text transition-colors duration-150 hover:bg-surface-2 disabled:opacity-50"
-        >
+        <Button disabled={pending !== null} onClick={() => respond(false)}>
           拒绝
-        </button>
-        <button
-          type="button"
-          disabled={pending !== null}
-          onClick={() => respond(true)}
-          className="h-8 rounded-lg bg-text px-3.5 text-[13px] font-medium text-bg transition-opacity duration-150 hover:opacity-90 disabled:opacity-50"
-        >
+        </Button>
+        <Button variant="primary" className="px-3.5" disabled={pending !== null} onClick={() => respond(true)}>
           批准
-        </button>
+        </Button>
       </div>
     </div>
   )

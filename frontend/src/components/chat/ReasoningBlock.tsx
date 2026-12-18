@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Brain, ChevronRight } from 'lucide-react'
-import { cn } from '../lib/utils'
+import { cn } from '@/lib/utils'
 
 export function ReasoningBlock({ text, streaming }: { text: string; streaming?: boolean }) {
   const [open, setOpen] = useState(false)
@@ -21,7 +21,7 @@ export function ReasoningBlock({ text, streaming }: { text: string; streaming?: 
         {streaming ? <span className="animate-shimmer">正在思考…</span> : <span>思考过程</span>}
       </button>
       {open && (
-        <div className="mt-1.5 ml-[6px] max-h-80 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-border pl-3.5 text-[13px] leading-relaxed text-text-2">
+        <div className="ml-[6px] mt-1.5 max-h-80 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-border pl-3.5 text-[13px] leading-relaxed text-text-2">
           {text}
         </div>
       )}

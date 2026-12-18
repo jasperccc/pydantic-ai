@@ -1,0 +1,199 @@
+import { useCallback, useEffect, useState } from 'react'
+import { toast } from 'sonner'
+import type { Conversation } from '@/api/types'
+import { ApiError, errorMessage } from '@/api/client'
+import { useActiveConversation } from '@/hooks/useActiveConversation'
+import { useConfig } from '@/queries/useConfig'
+import { useConversation } from '@/queries/useConversation'
+import { useConversationMessages } from '@/queries/useConversationMessages'
+import {
+  useConversations,
+  useCreateConversation,
+  useDeleteConversation,
+} from '@/queries/useConversations'
+import { useFiles, useUploadFile } from '@/queries/useFiles'
+import { ChatView } from '@/components/chat/ChatView'
+import { WorkspacePanel } from '@/components/workspace/WorkspacePanel'
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { ErrorState } from '@/components/ui/ErrorState'
+import { Spinner } from '@/components/ui/Spinner'
+import { Sidebar } from './Sidebar'
+import { TopBar } from './TopBar'
+
+export function AppShell() {
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [workspaceOpen, setWorkspaceOpen] = useState(true)
+  const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null)
+
+  const configQuery = useConfig()
+  const conversationsQuery = useConversations()
+  const conversations = conversationsQuery.data ?? []
+  const { activeId, setActiveId } = useActiveConversation(conversations)
+
+  const detailQuery = useConversation(activeId)
+  const messagesQuery = useConversationMessages(activeId)
+  const filesQuery = useFiles(activeId)
+
+  const { mutate: createConversation, isPending: creating } = useCreateConversation()
+  const { mutate: deleteConversation } = useDeleteConversation()
+  const { mutate: uploadFile, isPending: uploading } = useUploadFile()
+
+  const booting = configQuery.isPending || conversationsQuery.isPending
+  const bootError = configQuery.error ?? conversationsQuery.error
+
+  useEffect(() => {
+    setSelectedFileId(null)
+  }, [activeId])
+
+  useEffect(() => {
+    if (messagesQuery.isError) toast.error(errorMessage(messagesQuery.error, '加载会话失败'))
+  }, [messagesQuery.isError, messagesQuery.error])
+
+  const handleNew = () => {
+    if (creating) return
+    createConversation(undefined, {
+      onSuccess: (created) => setActiveId(created.id),
+      onError: (e) => toast.error(errorMessage(e, '新建会话失败')),
+    })
+  }
+
+  const confirmDelete = () => {
+    const conversation = pendingDelete
+    if (!conversation) return
+    setPendingDelete(null)
+    deleteConversation(conversation.id, {
+      onSuccess: () => toast.success('会话已删除'),
+      onError: (e) => toast.error(errorMessage(e, '删除会话失败')),
+    })
+  }
+
+  const handleUpload = useCallback(
+    (file: File) => {
+      if (!activeId) return
+      uploadFile(
+        { conversationId: activeId, file },
+        {
+          onSuccess: (row) => toast.success(`已上传 ${row.filename}，已放到 inputs/`),
+          onError: (e) => toast.error(e instanceof ApiError ? e.message : '上传失败'),
+        },
+      )
+    },
+    [activeId, uploadFile],
+  )
+
+  const handleOpenFile = useCallback((fileId: string) => {
+    setSelectedFileId(fileId)
+    setWorkspaceOpen(true)
+  }, [])
+
+  if (booting) {
+    return (
+      <div className="flex h-full items-center justify-center gap-2 text-[13px] text-text-3">
+        <Spinner />
+        正在准备…
+      </div>
+    )
+  }
+
+  if (bootError) {
+    return (
+      <div className="h-full bg-bg text-text">
+        <ErrorState
+          title="启动失败"
+          message={errorMessage(bootError, '启动失败')}
+          onRetry={() => {
+            void configQuery.refetch()
+            void conversationsQuery.refetch()
+          }}
+        />
+      </div>
+    )
+  }
+
+  const detail = detailQuery.data
+  const messages = messagesQuery.data ?? (messagesQuery.isError ? [] : null)
+  const files = filesQuery.data ?? []
+
+  return (
+    <div className="flex h-full min-h-0 bg-bg text-text">
+      {sidebarOpen && (
+        <Sidebar
+          conversations={conversations}
+          activeId={activeId}
+          creating={creating}
+          onSelect={setActiveId}
+          onNew={handleNew}
+          onDelete={setPendingDelete}
+          onCollapse={() => setSidebarOpen(false)}
+        />
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {detail ? (
+          <TopBar
+            conversation={detail}
+            sidebarOpen={sidebarOpen}
+            workspaceOpen={workspaceOpen}
+            onOpenSidebar={() => setSidebarOpen(true)}
+            onToggleWorkspace={() => setWorkspaceOpen((v) => !v)}
+          />
+        ) : (
+          <div className="h-12 shrink-0 border-b border-border" />
+        )}
+
+        <div className="flex min-h-0 flex-1">
+          <main className="min-w-0 flex-1">
+            {detail && messages !== null ? (
+              <ChatView
+                key={detail.id}
+                conversation={detail}
+                files={files}
+                initialMessages={messages}
+                uploading={uploading}
+                onUpload={handleUpload}
+                onOpenFile={handleOpenFile}
+              />
+            ) : detailQuery.isError ? (
+              <ErrorState
+                title="会话加载失败"
+                message={errorMessage(detailQuery.error, '加载会话失败')}
+                onRetry={() => {
+                  void detailQuery.refetch()
+                  void messagesQuery.refetch()
+                  void filesQuery.refetch()
+                }}
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center gap-2 text-[13px] text-text-3">
+                <Spinner />
+                加载会话…
+              </div>
+            )}
+          </main>
+
+          {workspaceOpen && detail && (
+            <WorkspacePanel
+              conversationId={detail.id}
+              files={files}
+              selectedFileId={selectedFileId}
+              onSelectFile={setSelectedFileId}
+            />
+          )}
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="删除这个会话？"
+        description={
+          pendingDelete
+            ? `「${pendingDelete.title}」的聊天记录、产物和工作区文件都会被删除，无法恢复。`
+            : ''
+        }
+        onConfirm={confirmDelete}
+        onCancel={() => setPendingDelete(null)}
+      />
+    </div>
+  )
+}

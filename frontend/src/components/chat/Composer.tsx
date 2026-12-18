@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
-import { ArrowUp, FileText, Loader2, Paperclip, Square } from 'lucide-react'
-import type { AppConfig, FileItem } from '../lib/types'
-import { formatBytes } from '../lib/utils'
+import { ArrowUp, FileText, Paperclip, Square } from 'lucide-react'
+import type { AppConfig, FileItem } from '@/api/types'
+import { formatBytes } from '@/lib/format'
+import { Spinner } from '@/components/ui/Spinner'
 
 export function Composer({
   value,
@@ -90,7 +91,7 @@ export function Composer({
               title={config ? `上传文件（单个 ≤ ${config.max_upload_mb}MB）` : '上传文件'}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text disabled:opacity-40"
             >
-              {uploading ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
+              {uploading ? <Spinner size={16} /> : <Paperclip size={16} />}
             </button>
             <span className="ml-1 hidden text-[12px] text-text-3 sm:inline">Enter 发送 · Shift+Enter 换行</span>
           </div>
@@ -116,7 +117,9 @@ export function Composer({
           )}
         </div>
       </div>
-      <p className="mt-2 text-center text-[12px] text-text-3">Agent 会实际读写工作区文件并执行命令；危险操作会先请你确认。</p>
+      <p className="mt-2 text-center text-[12px] text-text-3">
+        Agent 会实际读写工作区文件并执行命令；危险操作会先请你确认。
+      </p>
     </div>
   )
 }

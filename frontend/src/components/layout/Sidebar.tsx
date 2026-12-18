@@ -1,7 +1,10 @@
 import { useMemo } from 'react'
 import { PanelLeftClose, Plus, Trash2 } from 'lucide-react'
-import type { Conversation } from '../lib/types'
-import { cn, dayGroup } from '../lib/utils'
+import type { Conversation } from '@/api/types'
+import { cn } from '@/lib/utils'
+import { dayGroup } from '@/lib/format'
+import { Button } from '@/components/ui/Button'
+import { IconButton } from '@/components/ui/IconButton'
 
 const GROUPS = ['今天', '昨天', '更早'] as const
 
@@ -35,26 +38,25 @@ export function Sidebar({
           工
         </div>
         <span className="text-[14px] font-medium tracking-[-0.01em]">工作台</span>
-        <button
-          type="button"
+        <IconButton
+          label="收起会话列表"
           onClick={onCollapse}
-          aria-label="收起会话列表"
-          className="ml-auto flex h-7 w-7 items-center justify-center rounded-md text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-text"
+          className="ml-auto h-7 w-7 rounded-md text-text-3"
         >
           <PanelLeftClose size={16} />
-        </button>
+        </IconButton>
       </div>
 
       <div className="px-3 pb-1 pt-1">
-        <button
-          type="button"
-          onClick={onNew}
+        <Button
+          variant="secondary"
           disabled={creating}
-          className="flex h-9 w-full items-center gap-2 rounded-lg border border-border bg-bg px-3 text-[13px] font-medium text-text transition-colors duration-150 hover:bg-surface-2 disabled:opacity-60"
+          onClick={onNew}
+          className="h-9 w-full justify-start gap-2 px-3 font-medium"
         >
           <Plus size={15} />
           新建会话
-        </button>
+        </Button>
       </div>
 
       <nav className="mt-2 flex-1 overflow-y-auto px-2 pb-3" aria-label="会话列表">
@@ -82,17 +84,16 @@ export function Sidebar({
                       >
                         <span className="truncate">{c.title}</span>
                       </button>
-                      <button
-                        type="button"
+                      <IconButton
+                        label={`删除会话 ${c.title}`}
                         onClick={(e) => {
                           e.stopPropagation()
                           onDelete(c)
                         }}
-                        aria-label={`删除会话 ${c.title}`}
-                        className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-text-3 opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-bg hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
+                        className="absolute right-1.5 top-1/2 h-6 w-6 -translate-y-1/2 rounded-md text-text-3 opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-bg hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
                       >
                         <Trash2 size={13} />
-                      </button>
+                      </IconButton>
                     </li>
                   ))}
                 </ul>
