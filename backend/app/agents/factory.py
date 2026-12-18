@@ -1,12 +1,12 @@
 from decimal import Decimal
-from pathlib import Path
 
 from pydantic_ai import Agent, DeferredToolRequests
-from pydantic_ai.capabilities import LocalWorkspace, WebFetch, WebSearch
+from pydantic_ai.capabilities import WebFetch, WebSearch
 from pydantic_ai.models import infer_model
 from pydantic_ai.models.deepseek import DeepSeekChatModel
 from pydantic_ai.providers.deepseek import DeepSeekProvider
 from pydantic_ai_harness.coder import Coder
+from pydantic_ai_harness.docker_container import DockerContainer
 from pydantic_ai_harness.permissions import Permissions
 from pydantic_ai_harness.report_tool_errors import ReportToolErrors
 from pydantic_ai_harness.spend_limits import Budget, SpendLimits
@@ -42,7 +42,7 @@ def build_spend_limits(spend_store) -> SpendLimits:
     )
 
 
-def build_agent(workspace: Path, budget: DailyBudget) -> Agent:
+def build_agent(workspace: DockerContainer, budget: DailyBudget) -> Agent:
     return Agent(
         build_model(),
         output_type=[
@@ -50,7 +50,8 @@ def build_agent(workspace: Path, budget: DailyBudget) -> Agent:
             DeferredToolRequests,
         ],  # 审批挂起时 run 以 DeferredToolRequests 结束，等待用户批准/拒绝
         capabilities=[
-            LocalWorkspace(workspace),
+            # 沙箱容器：命令与文件工具都在容器里执行，工作区目录挂载到 /workspace
+            workspace,
             # 自带 WrapUpAtLimits 的收尾机制：步数上限（request_limit）和每日预算（BudgetWrapUp）都会让最后一次请求总结收尾
             Coder(
                 wrap_up_at_limits=BudgetWrapUp(

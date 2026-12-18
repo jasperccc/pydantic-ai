@@ -47,8 +47,14 @@ class LocalStorage:
 
     def ensure_workspace(self, conversation_id: str) -> None:
         root = self._conversation_dir(conversation_id)
-        (root / "inputs").mkdir(parents=True, exist_ok=True)
-        (root / "outputs").mkdir(parents=True, exist_ok=True)
+        inputs = root / "inputs"
+        outputs = root / "outputs"
+        inputs.mkdir(parents=True, exist_ok=True)
+        outputs.mkdir(parents=True, exist_ok=True)
+        # 沙箱容器以非 root 用户（uid 1000）运行：工作区根目录和 outputs/ 需要可写，inputs/ 只读
+        root.chmod(0o777)
+        outputs.chmod(0o777)
+        inputs.chmod(0o755)
 
     def workspace_path(self, conversation_id: str) -> Path:
         return self._conversation_dir(conversation_id)

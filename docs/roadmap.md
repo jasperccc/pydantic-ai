@@ -4,7 +4,7 @@
 |---|---|---|
 | 0 · 准备 | 定稿决策、验证关键技术点、定验收任务 | 已完成 |
 | 1 · 最小闭环 | 单用户本地：一个会话完成一件真任务并交付产物 | 已完成（验收通过） |
-| 2 · 隔离与多用户 | 每会话 Docker 沙箱、登录、配额与审计 | 进行中：登录与多用户隔离已完成 |
+| 2 · 隔离与多用户 | 每会话 Docker 沙箱、登录、配额与审计 | 进行中：登录、多用户隔离与每会话 Docker 沙箱已完成 |
 | 3 · 长任务与可靠性 | 后台运行、取消、断线重连、检查点恢复 | 待开始 |
 | 4 · 质量与规模化 | 评测回归、模型策略、模板、MCP、用量看板 | 待开始 |
 
@@ -20,7 +20,7 @@
    - [x] `Coder` 在 workspace 完成工具调用，前端能看到工具卡片（shell / write_file / edit_file）。
    - [x] 工具审批：v6 下弹审批卡片，批准后继续、拒绝后不执行。
    - [x] `PostgresConversationStore`：PostgreSQL 能存、能读、能续聊，刷新页面历史还在。
-   - [ ] 沙箱冷启动耗时：Docker 容器从创建到能执行命令要几秒（阶段 2 做）。
+   - [x] 沙箱冷启动耗时：Docker 容器从创建到能执行命令要几秒（阶段 2 实测：镜像在本地时创建容器约 0.14s、首次 `exec` 约 0.07s；首次拉取/构建镜像另计）。
    - [x] 成本统计：一次 run 的 tokens 与美元成本写进数据库。
 3. [x] 写 `docs/acceptance-tasks.md`：T1–T5 各自的输入文件、提示词、期望产物。
 4. 删旧文件（D6）：`examples/`、`playground/`、`pyproject.toml`、`uv.lock`、`.venv/`、`.gitignore`，删前再列一次清单。
@@ -33,7 +33,7 @@
 
 **做什么**
 
-- 后端：按 backend.md §12 的顺序（FastAPI 骨架、4 张业务表、Agent 装配、`/api/chat`、文件上传与 outputs 收集、runs 落库、Logfire）。
+- 后端：按 backend.md §13 的顺序（FastAPI 骨架、4 张业务表、Agent 装配、`/api/chat`、文件上传与 outputs 收集、runs 落库、Logfire）。
 - 前端：按 frontend.md §8 的顺序（Vite + React + TS、三栏布局、对话流 + 工具卡片、审批卡片、产物面板、空/错状态）。
 - 部署：nginx + Docker Compose（postgres / backend / nginx），本地 `LocalWorkspace`，固定 `user_id="local"`。
 
@@ -56,11 +56,11 @@
 
 - [x] 登录：邮箱 + 密码（D11）；会话、文件、产物所有接口校验归属；`conversation_scope = 用户 ID`。
 - [x] 预算按用户：`SpendLimits` 的 `Budget.scope` 用 `deps.user_id` 分桶，`DailyBudget.remaining_usd(user_id)`。
-- [ ] 每会话 Docker 沙箱：`DockerContainer`（或 E2B/Modal）；镜像预装 Python、pandas、matplotlib、openpyxl、python-docx、pypdf、node、`rg`、`git`、`fonts-noto-cjk`；`workspace_ref` 存库、下一轮 `workspace=` 传回；闲置超时回收；磁盘/内存/CPU 限额。
-- 产物转存对象存储或持久卷；下载鉴权/短时效签名 URL；删除会话时一并清理。
+- [x] 每会话 Docker 沙箱：`DockerContainer` + 自建镜像 `workbench-sandbox:local`（Python、pandas、matplotlib、openpyxl、python-docx、pypdf、beautifulsoup4、requests、node、`rg`、`git`、`fonts-noto-cjk`，非 root）；工作区目录按卷子路径挂到容器 `/workspace`；`workspace_ref` 存库（`docker:<容器名>`）、下一轮/审批 `workspace=` 传回；闲置超时与孤儿容器回收；`--memory/--cpus/--pids-limit` 限额；默认禁网（D15）。
+- 产物转存对象存储或持久卷；下载鉴权/短时效签名 URL；删除会话时一并清理（持久卷、下载鉴权、删除会话清理沙箱与目录已随沙箱完成；对象存储/签名 URL 未做）。
 - 权限规则细化：只读命令自动放行；危险命令、装包、联网下载、`git push` 要审批；支持"本次会话内总是允许"；10 分钟无响应自动拒绝。
-- [ ] 预算与配额：`SpendLimits` 用 `PostgresSpendStore` 按用户每日限额（已按用户分桶）；每用户并发会话/运行上限。
-- 安全加固：`Guardrails` + `PromptInjectionDefender`；沙箱默认禁网（D15）；上传文件大小/类型限制。
+- [ ] 预算与配额：`SpendLimits` 用 `PostgresSpendStore` 按用户每日限额（已按用户分桶）；每用户并发会话/运行上限（未做，留待后续）。
+- 安全加固：`Guardrails` + `PromptInjectionDefender`；沙箱默认禁网（D15，已实现：`SANDBOX_ALLOW_INTERNET=false` → `--network none`）；上传文件大小/类型限制（已有白名单与大小上限，待补强）。
 - 体验补齐：暗色主题开关（A7）、"重新生成"（A3）、多模型选择（A4）。
 - 审计：`audit_logs` 表（谁何时批准了什么、删除了什么、花了多少）。
 - 部署：HTTPS 证书（E5）、PostgreSQL 备份、健康检查、CI（F3）。
@@ -70,11 +70,11 @@
 **验收标准**
 
 - [x] 两个账号互相看不到对方的会话、文件、产物（接口层面验证，不只是界面隐藏）。
-- [ ] A 的 Agent 无法读取 B 的沙箱或宿主机敏感文件。
-- [ ] 闲置沙箱自动回收；再次进入会话能恢复或明确提示已重置。
+- [x] A 的 Agent 无法读取 B 的沙箱或宿主机敏感文件（每个沙箱只挂载自己会话的工作区子目录，不挂宿主机目录、不注入密钥环境变量；`--scenario sandbox` 验证容器内看不到 `/data/workspaces` 与其他会话文件）。
+- [x] 闲置沙箱自动回收；再次进入会话能恢复或明确提示已重置（回收后工作区文件保留在卷里，下次对话新建容器挂回同一目录；已验证手动删容器后下一轮自动新建并读回旧产物）。
 - [ ] 用户日预算用完后再发消息被拒绝并说明；已运行的 run 体面收尾。
 - [ ] 危险命令审批、拒绝、"总是允许"三种路径都正确。
-- [ ] 删除会话后消息、产物、沙箱、记忆都清理干净。
+- [x] 删除会话后消息、产物、沙箱、记忆都清理干净（删除会话销毁容器并删除工作区目录；`--scenario sandbox` 验证）。
 
 **主要风险**：Docker 资源限制与僵尸容器清理；沙箱冷启动延迟（预热池或先回文字）；镜像体积与构建时间；多用户并发下 PostgreSQL 连接池与沙箱配额。
 

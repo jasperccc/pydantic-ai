@@ -27,6 +27,17 @@ services:
       - "5432"
     logging: *default-logging
 
+  # 只用来构建沙箱镜像 workbench-sandbox:local：跑一个立即退出的空命令，
+  # 让 `docker compose up -d --build` 顺带把镜像构建好（backend 的 depends_on 会等它结束）
+  sandbox:
+    build: ./sandbox
+    image: workbench-sandbox:local
+    command: ["/bin/sh", "-c", "true"]
+    restart: "no"
+    networks:
+      - workbench
+    logging: *default-logging
+
   backend:
     build: ./backend
     image: pydantic-ai-backend:local
@@ -36,8 +47,13 @@ services:
       # 账号密码只从 .env 的 POSTGRES_* 来，不在两处重复写
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-workbench}
       WORKSPACE_ROOT: /data/workspaces
+      # 沙箱容器把工作区命名卷的子路径（该会话自己的目录）挂到 /workspace
+      SANDBOX_WORKSPACE_VOLUME: pydantic-ai_workspaces
     volumes:
       - workspaces:/data/workspaces
+      # 调宿主机 Docker 起每会话沙箱容器。注意：能访问 docker.sock 就等于有宿主机 Docker 管理权限，
+      # 只适合本机/可信内网；对外开放前要换成远程沙箱服务或 rootless/受限代理（docs/decisions.md D8）
+      - /var/run/docker.sock:/var/run/docker.sock
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
       interval: 5s
@@ -47,6 +63,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      sandbox:
+        condition: service_completed_successfully
     networks:
       - workbench
     expose:

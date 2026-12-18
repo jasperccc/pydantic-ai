@@ -111,6 +111,13 @@ class FakeConversationRepo:
     async def list_for_user(self, user_id, limit=100):
         return [c for c in self.items.values() if c.user_id == user_id][:limit]
 
+    async def list_with_workspace_ref(self):
+        return [
+            c
+            for c in self.items.values()
+            if c.status == "active" and c.workspace_ref is not None
+        ]
+
     async def delete(self, conversation):
         self.items.pop(conversation.id, None)
 

@@ -14,6 +14,8 @@ from app.locks import ConversationLocks
 from app.models import Conversation
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.run_repository import RunRepository, UsageTotals
+from app.sandbox.docker import DockerSandbox
+from app.sandbox.refs import parse_ref
 from app.storage.local import LocalStorage
 from app.utils.title import DEFAULT_TITLE
 
@@ -33,6 +35,7 @@ class ConversationService:
         history: HarnessConversationHistory,
         agents: AgentRegistry,
         locks: ConversationLocks,
+        sandbox: DockerSandbox,
     ) -> None:
         self._db = db
         self._conversations = conversations
@@ -41,6 +44,7 @@ class ConversationService:
         self._history = history
         self._agents = agents
         self._locks = locks
+        self._sandbox = sandbox
 
     async def create(self, user_id: uuid.UUID) -> Conversation:
         conversation_id = uuid.uuid4()
@@ -50,7 +54,8 @@ class ConversationService:
             user_id=user_id,
             title=DEFAULT_TITLE,
             model=settings.default_model,
-            workspace_ref=str(conversation_id),
+            # 容器在第一次对话时才创建，run 结束后把容器 ref 回写到这一列
+            workspace_ref=None,
         )
         await self._db.commit()
         await self._db.refresh(conversation)
@@ -81,6 +86,7 @@ class ConversationService:
     async def delete(self, conversation_id: uuid.UUID, user_id: uuid.UUID) -> None:
         conversation = await self.get(conversation_id, user_id)
         cid = str(conversation_id)
+        workspace_ref = parse_ref(conversation.workspace_ref)
         try:
             await self._history.delete(cid, str(user_id))
         except Exception:
@@ -93,4 +99,11 @@ class ConversationService:
         self._locks.drop(cid)
         await self._conversations.delete(conversation)
         await self._db.commit()
+        if workspace_ref is not None:
+            try:
+                await self._sandbox.destroy(workspace_ref)
+            except Exception:
+                logger.warning(
+                    "sandbox destroy failed for %s", conversation_id, exc_info=True
+                )
         self._storage.delete_workspace(cid)

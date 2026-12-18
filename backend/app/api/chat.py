@@ -33,6 +33,7 @@ async def chat(
             conversation_store=session.conversation_store,
             conversation_scope=str(user.id),
             conversation_id=str(conversation_id),
+            workspace=session.workspace,  # 旧容器 ref 就挂回去，否则 'new' 由 DockerContainer 新建
             usage_limits=UsageLimits(request_limit=chat_service.request_limit),
             on_complete=lambda result: chat_service.complete(session, result),
         )

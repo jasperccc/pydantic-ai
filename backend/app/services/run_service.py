@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.file_repository import FileRepository
 from app.repositories.run_repository import RunRepository
+from app.sandbox.refs import format_ref, ref_from_result
 from app.services.file_service import reconcile_outputs
 from app.storage.local import LocalStorage
 from app.utils.pricing import calculate_cost
@@ -104,6 +105,10 @@ class RunService:
                     title = derive_title(first_user_text(result))
                     if conversation.title == DEFAULT_TITLE and title:
                         conversation.title = title
+                    workspace_ref = ref_from_result(result)
+                    if workspace_ref is not None:
+                        # 记下本轮用的容器，下一轮 / 审批续用同一个沙箱
+                        conversation.workspace_ref = format_ref(workspace_ref)
 
                 await reconcile_outputs(
                     db, files, self._storage, conversation_id, run_id=run_id

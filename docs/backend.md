@@ -62,7 +62,7 @@ backend/
 │   ├── dependencies/             # 依赖注入：db / 当前用户 / 各 service
 │   │   ├── database.py           # get_db（请求级 session）
 │   │   ├── auth.py               # current_user（校验 Cookie 会话）
-│   │   └── services.py           # get_auth_service / get_conversation_service / get_file_service / get_chat_service
+│   │   └── services.py           # get_auth_service / get_conversation_service / get_file_service / get_chat_service / get_sandbox
 │   ├── schemas/                  # HTTP 请求/响应模型
 │   │   ├── auth.py
 │   │   ├── conversation.py
@@ -70,10 +70,11 @@ backend/
 │   │   └── config.py
 │   ├── services/                 # 业务层：用例编排 + 事务边界（唯一 commit 的地方）
 │   │   ├── auth_service.py       # 注册、登录、会话校验、退出（密码/会话 token 只存哈希）
-│   │   ├── chat_service.py       # 会话锁、预算预检、run 开始、流包装、结束/取消
+│   │   ├── chat_service.py       # 会话锁、预算预检、run 开始、沙箱 ref 校验、流包装、结束/取消
 │   │   ├── conversation_service.py
 │   │   ├── file_service.py       # 上传配额、outputs 对账（reconcile_outputs）
-│   │   └── run_service.py        # run 状态机与落库（流式收尾用 SessionLocal 工厂）
+│   │   ├── run_service.py        # run 状态机与落库（流式收尾用 SessionLocal 工厂）
+│   │   └── sandbox_reaper.py     # 定时回收闲置/孤儿沙箱容器（清空 workspace_ref）
 │   ├── repositories/             # 数据访问：构造拿 db，不 commit
 │   │   ├── auth_session_repository.py
 │   │   ├── user_repository.py
@@ -91,11 +92,14 @@ backend/
 │   │   └── session.py            # engine + SessionLocal
 │   ├── agents/
 │   │   ├── instructions.py       # 系统指令（design.md B1）
-│   │   ├── factory.py            # build_model / build_spend_limits / build_agent
+│   │   ├── factory.py            # build_model / build_spend_limits / build_agent（capability 含 DockerContainer）
 │   │   ├── budget_wrap_up.py     # BudgetWrapUp（按当日剩余预算软预测触发 WrapUpAtLimits 收尾）
 │   │   └── registry.py           # AgentRegistry（按会话缓存，有上限）
+│   ├── sandbox/
+│   │   ├── docker.py             # DockerSandbox：DockerContainer 能力、销毁/检查/列出容器
+│   │   └── refs.py               # WorkspaceRef 与库里的 workspace_ref 文本（docker:<容器名>）互转
 │   ├── storage/
-│   │   └── local.py              # LocalStorage（阶段 2 换沙箱/对象存储）
+│   │   └── local.py              # LocalStorage（每会话目录 inputs/ 与 outputs/，卷挂进沙箱；阶段 2 之后可换对象存储）
 │   ├── harness/
 │   │   ├── store.py              # HarnessConversationHistory（包装 PostgresConversationStore）
 │   │   └── budget.py             # DailyBudget（读 SpendLimits.status() 算当日剩余预算）
@@ -116,10 +120,10 @@ backend/
 
 ```
 浏览器 POST /api/conversations/{id}/chat
-  → api/chat.py：认证（Cookie 会话校验，未登录 401）→ chat_service.begin() 校验会话归属、加锁、查剩余预算（不足抛 429）、建 run
-  → VercelAIAdapter.dispatch_request(...)：加载会话历史、运行 Agent、转成 SSE
-      → Agent（Coder + 能力）在 workspace 里调工具
-      → on_complete 回调：写 runs 表（tokens/成本/耗时）→ 扫描 outputs/ 登记 files 表
+  → api/chat.py：认证（Cookie 会话校验，未登录 401）→ chat_service.begin() 校验会话归属、加锁、查剩余预算（不足抛 429）、建 run、取 Agent
+  → VercelAIAdapter.dispatch_request(..., workspace=ref)：加载会话历史、运行 Agent、转成 SSE
+      → Agent（Coder + DockerContainer 等能力）在每会话沙箱容器里调工具（工作区目录挂到容器 /workspace）
+      → on_complete 回调：写 runs 表（tokens/成本/耗时）→ 回写 conversations.workspace_ref → 扫描 outputs/ 登记 files 表
   → SSE 流回到浏览器
 ```
 
@@ -152,14 +156,19 @@ async def lifespan(app: FastAPI):
     storage = LocalStorage(settings.workspace_root)
     spend_limits = build_spend_limits(spend_store)
     budget = DailyBudget(spend_limits, Decimal(str(settings.daily_budget_usd)))
+    sandbox = DockerSandbox.from_settings()
+    locks = ConversationLocks()
     app.state.storage = storage
+    app.state.sandbox = sandbox
     app.state.history = HarnessConversationHistory(conversation_store)
-    app.state.locks = ConversationLocks()
+    app.state.locks = locks
     app.state.spend_limits = spend_limits
     app.state.budget = budget
-    app.state.agents = AgentRegistry(storage, budget)
+    app.state.agents = AgentRegistry(storage, budget, sandbox)
     app.state.run_service = RunService(SessionLocal, storage)        # 流式收尾自己开 session
+    reaper_task = asyncio.create_task(SandboxReaper(session_factory=SessionLocal, sandbox=sandbox, locks=locks, ...).run())
     yield
+    reaper_task.cancel()
     await pool.close()
     await engine.dispose()
 
@@ -185,6 +194,7 @@ async def chat(
         conversation_store=session.conversation_store,
         conversation_scope=str(user.id),
         conversation_id=str(conversation_id),
+        workspace=session.workspace,   # 有旧容器 ref 就挂回去，没有就由 DockerContainer 新建
         usage_limits=UsageLimits(request_limit=chat_service.request_limit),
         on_complete=lambda result: chat_service.complete(session, result),
     )
@@ -217,10 +227,15 @@ async def chat(
 | `DAILY_BUDGET_USD` | `2.0` | 每用户每日预算 |
 | `MIN_RUN_BUDGET_USD` | `0.01` | 当日剩余预算低于此值时不建新 run，直接返回 429 `budget_exhausted` |
 | `BUDGET_RESERVE_USD` | `0.01` | 预算收尾预留：预计花费超过「剩余预算 - 预留」时让模型总结收尾 |
-| `WORKSPACE_ROOT` | `/data/workspaces` | 阶段 1 本地工作区根目录 |
+| `WORKSPACE_ROOT` | `/data/workspaces` | 工作区根目录（每会话一个子目录，`inputs/` 与 `outputs/`） |
 | `MAX_UPLOAD_MB` | `20` | 上传大小上限 |
 | `SESSION_TTL_DAYS` | `30` | 登录会话有效天数 |
 | `COOKIE_SECURE` | `false` | Cookie 是否只走 HTTPS（上线后设 `true`） |
+| `SANDBOX_IMAGE` | `workbench-sandbox:local` | 每会话沙箱镜像（由 `sandbox/Dockerfile` 构建） |
+| `SANDBOX_WORKSPACE_VOLUME` | `pydantic-ai_workspaces` | 工作区命名卷名（compose 设置）；留空时改为 bind mount `WORKSPACE_ROOT/<会话 ID>`（本机直接跑 backend） |
+| `SANDBOX_ALLOW_INTERNET` | `false` | 沙箱是否联网（false 时 `--network none`，D15） |
+| `SANDBOX_MEMORY` / `SANDBOX_CPUS` / `SANDBOX_PIDS_LIMIT` | `2g` / `1` / `512` | 沙箱容器资源限额 |
+| `SANDBOX_IDLE_MINUTES` / `SANDBOX_REAP_INTERVAL_SECONDS` | `30` / `300` | 闲置多久回收容器；回收任务运行间隔 |
 
 规则：`.env` 权限 600、进 `.gitignore`、不进镜像、不打印日志、代码里不出现 key（G2）。
 
@@ -415,9 +430,9 @@ erDiagram
 ### 9.7 和 Harness 表的衔接
 
 - **新建会话**：`INSERT INTO conversations` 拿 UUID → 前端拿它当会话 `id` → 发消息时作为 `conversation_id`，并传 `conversation_scope = user_id` 给 `VercelAIAdapter`。会话正文/分支由 store 自动保存。
-- **一轮结束（`on_complete`）**：`result.usage()` 写进 `runs`；扫描 workspace 的 `outputs/` 与 `files` 对账（新增/更新/删除）；更新 `conversations.last_run_at`。
+- **一轮结束（`on_complete`）**：`result.usage()` 写进 `runs`；把 `result.workspace.ref` 回写成 `conversations.workspace_ref`（`docker:<容器名>`）；扫描 workspace 的 `outputs/` 与 `files` 对账（新增/更新/删除）；更新 `conversations.last_run_at`。
 - **标题**：阶段 1 用 `conversations.title`（默认"新会话"，发首条消息后取前 20 字）；之后可用适配器 `infer_name` 自动起标题再回写。
-- **删除会话**：删 `conversations`（级联 runs / files / approvals）→ 调 `store.delete` 删 Harness 表 → 删 workspace 目录（阶段 2 是删沙箱）。
+- **删除会话**：删 `conversations`（级联 runs / files / approvals）→ 调 `store.delete` 删 Harness 表 → 销毁沙箱容器（`DockerContainer.destroy`）→ 删 workspace 目录。
 - **预算**：`SpendLimits` 用 `PostgresSpendStore`（自己建表 `spend_counters` / `spend_dedup`）做每日硬闸门；`runs.cost_usd` 只用于展示和统计，不参与扣减。`DailyBudget` 从 `SpendLimits.status()` 读当日剩余额度：`ChatService.begin()` 在剩余 < `MIN_RUN_BUDGET_USD` 时抛 `BudgetExhausted`（429）；`BudgetWrapUp` 在 run 内做软预测触发 `WrapUpAtLimits` 体面收尾（不用 `UsageLimits.cost_limit`，原因见 design.md §8）。
 
 ### 9.8 SQLAlchemy 模型示例（conversations）
@@ -485,12 +500,13 @@ ORDER BY path;
 | 服务 | 端口 | 作用 |
 |---|---|---|
 | nginx | 对外 80（443 阶段 2 再加） | 托管前端静态文件（`dist/`）+ 把 `/api/` 反代到 `backend:8000`；**唯一对外暴露端口的服务** |
-| backend | 8000（仅 Docker 内网） | FastAPI + Uvicorn |
+| backend | 8000（仅 Docker 内网） | FastAPI + Uvicorn；挂 `/var/run/docker.sock` 调宿主机 Docker 管理沙箱容器 |
 | postgres | 5432（仅 Docker 内网） | 唯一数据库 |
+| sandbox | 无（跑 `true` 即退出） | 只用于让 `docker compose up --build` 构建沙箱镜像 `workbench-sandbox:local`，backend 等它完成后启动 |
 
-三个服务都在自定义 bridge 网络 `pydantic-ai` 里（compose 里用 `name: pydantic-ai` 固定网络名，不带项目前缀），互相用服务名访问（`postgres:5432`、`backend:8000`），`postgres` / `backend` 不映射宿主端口。HTTPS 配置以注释形式放在 `deploy/nginx/nginx.conf` 里，阶段 2 启用 443 时再把端口映射加回来。
+服务都在自定义 bridge 网络 `pydantic-ai` 里（compose 里用 `name: pydantic-ai` 固定网络名，不带项目前缀），互相用服务名访问（`postgres:5432`、`backend:8000`），`postgres` / `backend` 不映射宿主端口。HTTPS 配置以注释形式放在 `deploy/nginx/nginx.conf` 里，阶段 2 启用 443 时再把端口映射加回来。
 
-命名卷：`pgdata`（固定名 `pydantic-ai_pgdata`，数据库数据）、`workspaces`（固定名 `pydantic-ai_workspaces`，阶段 1 工作区目录）（E4）。
+命名卷：`pgdata`（固定名 `pydantic-ai_pgdata`，数据库数据）、`workspaces`（固定名 `pydantic-ai_workspaces`，工作区目录；沙箱容器按 `volume-subpath=<会话 ID>` 挂子目录）（E4）。
 
 规范要点（都已落到 `docker-compose.yml`）：顶层 `name: pydantic-ai`；数据库账号密码只放 `.env` 的 `POSTGRES_*`，`DATABASE_URL` 用变量拼接；backend 有 healthcheck（Python 探 `/api/health`），nginx 等 backend 健康后再启动，自身 healthcheck 探 `/api/health`；三个服务日志 `json-file` 限 10m×3；基础镜像固定小版本；nginx 挂载整个 `deploy/nginx` 目录而不是单个文件；构建镜像显式命名 `pydantic-ai-backend:local` / `pydantic-ai-frontend:local`。
 
@@ -526,8 +542,10 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-workbench}
       WORKSPACE_ROOT: /data/workspaces
+      SANDBOX_WORKSPACE_VOLUME: pydantic-ai_workspaces
     volumes:
       - workspaces:/data/workspaces
+      - /var/run/docker.sock:/var/run/docker.sock   # 调宿主机 Docker 起沙箱容器；仅本机/可信内网
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
       interval: 5s
@@ -536,8 +554,18 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      sandbox:
+        condition: service_completed_successfully
     networks: [workbench]
     expose: ["8000"]
+    logging: *default-logging
+
+  sandbox:
+    build: ./sandbox
+    image: workbench-sandbox:local
+    command: ["/bin/sh", "-c", "true"]
+    restart: "no"
+    networks: [workbench]
     logging: *default-logging
 
   nginx:
@@ -617,23 +645,34 @@ server {
 
 ### 10.4 镜像与配置（E3–E5）
 
-- backend 镜像：`backend/Dockerfile`，`python:3.13.18-slim` + `uv:0.14.0` 多阶段（见 §8）。
+- backend 镜像：`backend/Dockerfile`，`python:3.13.18-slim` + `uv:0.14.0` 多阶段（见 §8），apt 装 `docker-cli` 调宿主机 Docker。
+- sandbox 镜像：`sandbox/Dockerfile`，`python:3.13.18-slim` + B4 库 + node/rg/git + `fonts-noto-cjk`，非 root 用户 `sandbox`（uid 1000）；apt 默认用清华镜像源（`ARG APT_MIRROR` 可改）。
 - frontend 镜像：`frontend/Dockerfile`，`node:22.24-alpine` 构建 `dist/` → 拷进 `nginx:1.31.11-alpine`；nginx 配置由 compose 只读挂载整个 `deploy/nginx` 目录（E3）。
 - `.env` 用 `env_file` 注入，不进镜像（E4）。
 - 本地访问 `http://localhost`，不做 HTTPS；阶段 2 上线再加 443 端口映射与证书（E5）。
 
 ### 10.5 启动顺序（C7）
 
-postgres 健康检查通过 → backend 启动脚本先 `alembic upgrade head` 再起 uvicorn（已写进 §8 的 CMD）→ nginx 依赖 backend 健康后启动。
+postgres 健康检查通过 → `sandbox` 服务构建完镜像并退出 → backend 启动脚本先 `alembic upgrade head` 再起 uvicorn（已写进 §8 的 CMD）→ nginx 依赖 backend 健康后启动。
 
-## 11. 测试与代码质量
+## 11. 沙箱（阶段 2）
+
+- **镜像**：`sandbox/Dockerfile` 构建 `workbench-sandbox:local`；预装 B4 的 Python 库（pandas/matplotlib/openpyxl/python-docx/pypdf/beautifulsoup4/requests + lxml）、`nodejs`（20）、`rg`、`git`、`fonts-noto-cjk`；`MPLBACKEND=Agg`、`LANG=C.UTF-8`；非 root `sandbox`（uid 1000）。
+- **每会话一个容器**：`app/sandbox/docker.py::DockerSandbox` 封装 harness `DockerContainer`，`AgentRegistry` 给每个会话装配 capability；`docker_args` 带 `--memory/--cpus/--pids-limit` 与 `--mount`，默认 `allow_internet_access=False`（`--network none`，D15）。
+- **工作区挂载**：compose 里用命名卷子路径 `type=volume,source=pydantic-ai_workspaces,target=/workspace,volume-subpath=<会话 ID>`（本机直接跑 backend 且没配卷时 bind mount `WORKSPACE_ROOT/<会话 ID>`）；容器只看到自己会话的 `inputs/` 与 `outputs/`，后端读写同一份卷文件，上传/产物/下载无需同步。`LocalStorage.ensure_workspace` 把会话根目录与 `outputs/` 设为 0777、`inputs/` 设为 0755，让容器里的非 root 用户能写产物、只读输入。
+- **续用与回写**：`conversations.workspace_ref` 存 `docker:<容器名>`；`ChatService.begin` 解析 ref 并检查容器是否还在（不在就当作新会话，新建容器后挂回同一工作区目录），`dispatch_request(..., workspace=ref)` 续用旧容器（审批回传也走同一容器），`RunService.complete` 把 `result.workspace.ref` 回写库。
+- **回收**：`SandboxReaper` 随 lifespan 启动定时任务，回收超过 `SANDBOX_IDLE_MINUTES`（默认 30）未运行且未加锁的会话容器并清空 `workspace_ref`，同时清理带 harness 标签 `ai.pydantic.workspace=true`、不在任何会话 ref 里且创建超过同样时长的孤儿容器；工作区文件保留在卷里，下次对话新建容器挂回同一目录即可恢复。
+- **删除**：删除会话时 `DockerContainer.destroy(ref)` 删容器（含匿名卷）再删工作区目录（D17）。
+- **安全边界**：Docker 容器共享宿主机内核，不是强安全边界；backend 挂 `/var/run/docker.sock` 等于拥有宿主机 Docker 管理权限，只适合本机/可信内网（D8/G3）。沙箱不挂宿主机目录、不注入环境变量（密钥不进沙箱，G2），默认禁网。
+
+## 12. 测试与代码质量
 
 - **单元测试**：service 层逻辑；Agent 流程用 `TestModel(custom_output_text=...)` 或 `FunctionModel` 离线跑，不花 API key。
 - **接口测试**：`httpx.AsyncClient(transport=ASGITransport(app=app))` 调 `/api/*`。
 - **数据库测试**：同一个 PostgreSQL 里建 `workbench_test` 库，每个用例事务回滚；不 mock 数据库。
 - **常用命令**：`uv sync`、`uv run uvicorn app.main:app --reload`、`uv run pytest`、`uv run ruff check . && uv run ruff format .`、`uv run pyright`。
 
-## 12. 阶段 1 后端任务顺序
+## 13. 阶段 1 后端任务顺序
 
 1. `backend/` 骨架 + `config.py` + `db.py`（asyncpg 池、SQLAlchemy engine、会话依赖）。
 2. `models.py` + 第一版 Alembic 迁移（建 users / conversations / runs / files，插入 local 用户）。

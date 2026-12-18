@@ -6,7 +6,7 @@ import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from app.agents.deps import AgentDeps
 from app.agents.registry import AgentRegistry
@@ -20,10 +20,13 @@ from app.harness.budget import DailyBudget
 from app.harness.store import HarnessConversationHistory
 from app.locks import ConversationLocks
 from app.repositories.conversation_repository import ConversationRepository
+from app.sandbox.docker import DockerSandbox
+from app.sandbox.refs import parse_ref
 from app.services.run_service import RunService
 
 if TYPE_CHECKING:
     from pydantic_ai import Agent
+    from pydantic_ai.messages import WorkspaceRef
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +41,8 @@ class RunSession:
     agent: Agent
     conversation_store: Any
     deps: AgentDeps
+    # 传给 dispatch_request(workspace=...)：旧容器 ref，或 'new'（新建，别从历史消息里带回旧 ref）
+    workspace: WorkspaceRef | Literal["new"] = "new"
 
 
 class ChatService:
@@ -52,6 +57,7 @@ class ChatService:
         history: HarnessConversationHistory,
         runs: RunService,
         budget: DailyBudget,
+        sandbox: DockerSandbox,
         request_limit: int,
         min_run_budget_usd: float = 0.01,
     ) -> None:
@@ -61,6 +67,7 @@ class ChatService:
         self._history = history
         self._runs = runs
         self._budget = budget
+        self._sandbox = sandbox
         self._request_limit = request_limit
         self._min_run_budget = Decimal(str(min_run_budget_usd))
 
@@ -83,6 +90,19 @@ class ChatService:
                 conversation_id, user_id, conversation.model
             )
             agent = await self._agents.get(cid)
+            ref = parse_ref(conversation.workspace_ref)
+            if ref is not None and await self._sandbox.available(ref):
+                workspace: WorkspaceRef | Literal["new"] = ref
+            else:
+                # 没有 ref、ref 无效或容器被回收/删掉了：传 'new' 让 DockerContainer 新建容器
+                # （不能传 None：None 会沿用历史消息里的旧 workspace_ref，挂到已不存在的容器）
+                if ref is not None:
+                    logger.info(
+                        "sandbox %s for conversation %s is gone, creating a new one",
+                        ref.id,
+                        conversation_id,
+                    )
+                workspace = "new"
         except BaseException as exc:
             if run_id is not None:
                 await self._runs.fail(run_id, "request_error", str(exc)[:500])
@@ -99,6 +119,7 @@ class ChatService:
             agent=agent,
             conversation_store=self._history.raw_store,
             deps=AgentDeps(user_id=str(user_id)),
+            workspace=workspace,
         )
 
     async def complete(self, run: RunSession, result) -> None:

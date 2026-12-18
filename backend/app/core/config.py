@@ -31,6 +31,17 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
 
+    # 沙箱：每会话一个 Docker 容器（pydantic-ai-harness 的 DockerContainer）
+    sandbox_image: str = "workbench-sandbox:local"
+    # compose 里工作区命名卷名（容器内看不到宿主机路径，用卷子路径挂载）；留空则 bind mount workspace_root（本机直接跑 backend 时用）
+    sandbox_workspace_volume: str = ""
+    sandbox_allow_internet: bool = False
+    sandbox_memory: str = "2g"
+    sandbox_cpus: str = "1"
+    sandbox_pids_limit: int = 512
+    sandbox_idle_minutes: int = 30
+    sandbox_reap_interval_seconds: int = 300
+
     # 登录会话 Cookie：阶段 2 上 HTTPS 后把 COOKIE_SECURE 设为 true
     session_cookie_name: str = "wb_session"
     session_ttl_days: int = 30

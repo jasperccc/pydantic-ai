@@ -2,6 +2,7 @@ import uuid
 from decimal import Decimal
 
 import pytest
+from pydantic_ai.messages import WorkspaceRef
 
 from app.core.exceptions import (
     BudgetExhausted,
@@ -49,6 +50,16 @@ class FakeRuns:
         self.cancelled.append(run_id)
 
 
+class FakeSandbox:
+    def __init__(self, available=True):
+        self.is_available = available
+        self.checked = []
+
+    async def available(self, ref):
+        self.checked.append(ref.id)
+        return self.is_available
+
+
 @pytest.fixture
 def env():
     conversations = FakeConversationRepo()
@@ -57,13 +68,14 @@ def env():
         user_id=USER_ID,
         title="新会话",
         model="deepseek:deepseek-v4-pro",
-        workspace_ref="x",
+        workspace_ref=None,
     )
     locks = ConversationLocks()
     agents = FakeAgents()
     history = FakeHistory()
     runs = FakeRuns()
     budget = FakeBudget()
+    sandbox = FakeSandbox()
     service = ChatService(
         conversations=conversations,
         locks=locks,
@@ -71,18 +83,31 @@ def env():
         history=history,
         runs=runs,
         budget=budget,
+        sandbox=sandbox,
         request_limit=200,
     )
-    return conversations, conversation, locks, agents, history, runs, service, budget
+    return (
+        conversations,
+        conversation,
+        locks,
+        agents,
+        history,
+        runs,
+        service,
+        budget,
+        sandbox,
+    )
 
 
 @pytest.mark.asyncio
 async def test_begin_locks_conversation_and_creates_run(env):
-    _, conversation, locks, _, history, runs, service, _ = env
+    _, conversation, locks, _, history, runs, service, _, sandbox = env
     session = await service.begin(conversation.id, USER_ID)
     assert session.conversation_id == conversation.id
     assert session.agent is not None
     assert session.conversation_store is history.raw_store
+    assert session.workspace == "new"
+    assert sandbox.checked == []
     assert len(runs.started) == 1
     assert str(conversation.id) in locks._locks
 
@@ -92,15 +117,49 @@ async def test_begin_locks_conversation_and_creates_run(env):
 
 
 @pytest.mark.asyncio
+async def test_begin_passes_workspace_ref_when_container_available(env):
+    _, conversation, _, _, _, _, service, _, sandbox = env
+    conversation.workspace_ref = "docker:pydantic-ai-abc123"
+
+    session = await service.begin(conversation.id, USER_ID)
+
+    assert sandbox.checked == ["pydantic-ai-abc123"]
+    assert session.workspace == WorkspaceRef(provider="docker", id="pydantic-ai-abc123")
+
+
+@pytest.mark.asyncio
+async def test_begin_drops_workspace_ref_when_container_is_gone(env):
+    _, conversation, _, _, _, _, service, _, sandbox = env
+    conversation.workspace_ref = "docker:pydantic-ai-abc123"
+    sandbox.is_available = False
+
+    session = await service.begin(conversation.id, USER_ID)
+
+    assert sandbox.checked == ["pydantic-ai-abc123"]
+    assert session.workspace == "new"
+
+
+@pytest.mark.asyncio
+async def test_begin_ignores_legacy_workspace_ref(env):
+    _, conversation, _, _, _, _, service, _, sandbox = env
+    conversation.workspace_ref = str(conversation.id)
+
+    session = await service.begin(conversation.id, USER_ID)
+
+    assert sandbox.checked == []
+    assert session.workspace == "new"
+
+
+@pytest.mark.asyncio
 async def test_begin_missing_conversation(env):
-    _, _, _, _, _, _, service, _ = env
+    _, _, _, _, _, _, service, _, _ = env
     with pytest.raises(ConversationNotFound):
         await service.begin(uuid.uuid4(), USER_ID)
 
 
 @pytest.mark.asyncio
 async def test_begin_rejects_when_budget_exhausted(env):
-    _, conversation, locks, _, _, runs, service, budget = env
+    _, conversation, locks, _, _, runs, service, budget, _ = env
     budget.remaining = Decimal("0.001")
     with pytest.raises(BudgetExhausted) as exc_info:
         await service.begin(conversation.id, USER_ID)
@@ -112,7 +171,7 @@ async def test_begin_rejects_when_budget_exhausted(env):
 
 @pytest.mark.asyncio
 async def test_begin_releases_lock_and_fails_run_when_agent_fails(env):
-    _, conversation, locks, agents, _, runs, service, _ = env
+    _, conversation, locks, agents, _, runs, service, _, _ = env
     agents.fail = True
     with pytest.raises(RunStartFailed):
         await service.begin(conversation.id, USER_ID)
@@ -122,7 +181,7 @@ async def test_begin_releases_lock_and_fails_run_when_agent_fails(env):
 
 @pytest.mark.asyncio
 async def test_abort_fails_run_and_releases_lock(env):
-    _, conversation, locks, _, _, runs, service, _ = env
+    _, conversation, locks, _, _, runs, service, _, _ = env
     session = await service.begin(conversation.id, USER_ID)
     await service.abort(session, "boom")
     assert runs.failed == [(session.run_id, "request_error")]
@@ -131,7 +190,7 @@ async def test_abort_fails_run_and_releases_lock(env):
 
 @pytest.mark.asyncio
 async def test_wrap_stream_releases_lock_after_normal_end(env):
-    _, conversation, locks, _, _, runs, service, _ = env
+    _, conversation, locks, _, _, runs, service, _, _ = env
     session = await service.begin(conversation.id, USER_ID)
 
     async def source():
@@ -146,7 +205,7 @@ async def test_wrap_stream_releases_lock_after_normal_end(env):
 
 @pytest.mark.asyncio
 async def test_wrap_stream_marks_failure_on_error(env):
-    _, conversation, locks, _, _, runs, service, _ = env
+    _, conversation, locks, _, _, runs, service, _, _ = env
     session = await service.begin(conversation.id, USER_ID)
 
     async def broken():

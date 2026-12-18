@@ -9,6 +9,14 @@ ENV PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
     PATH="/app/.venv/bin:$PATH"
 
+# docker CLI：backend 通过挂载的 /var/run/docker.sock 创建/管理每会话沙箱容器
+# 国内网络直连 deb.debian.org 容易超时/502，默认换清华镜像源（可用 --build-arg APT_MIRROR=deb.debian.org 改回）
+ARG APT_MIRROR=mirrors.tuna.tsinghua.edu.cn
+RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends docker-cli \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # 先只拷依赖清单，利用镜像层缓存

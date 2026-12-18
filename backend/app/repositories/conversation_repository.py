@@ -17,7 +17,7 @@ class ConversationRepository:
         user_id: uuid.UUID,
         title: str,
         model: str,
-        workspace_ref: str,
+        workspace_ref: str | None,
     ) -> Conversation:
         conversation = Conversation(
             id=id,
@@ -50,6 +50,14 @@ class ConversationRepository:
             .where(Conversation.user_id == user_id, Conversation.status == "active")
             .order_by(Conversation.updated_at.desc())
             .limit(limit)
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def list_with_workspace_ref(self) -> list[Conversation]:
+        """所有带 workspace_ref 的活跃会话（回收沙箱时用，不按用户过滤）。"""
+        stmt = select(Conversation).where(
+            Conversation.status == "active",
+            Conversation.workspace_ref.is_not(None),
         )
         return list((await self._session.execute(stmt)).scalars().all())
 

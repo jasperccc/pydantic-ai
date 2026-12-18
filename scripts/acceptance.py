@@ -166,6 +166,9 @@ class Client:
         _, raw = self._request("GET", f"/api/conversations/{cid}/files.zip")
         return raw
 
+    def delete_conversation(self, cid: str) -> None:
+        self._request("DELETE", f"/api/conversations/{cid}")
+
     def chat(
         self,
         cid: str,
@@ -1034,6 +1037,178 @@ def scenario_isolation(client: Client, args: argparse.Namespace) -> bool:
 
 
 # --------------------------------------------------------------------------- #
+# 场景：每会话 Docker 沙箱（命令在容器里跑、同会话复用容器、删除销毁容器）
+# --------------------------------------------------------------------------- #
+
+
+def _docker(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["docker", *args], capture_output=True, text=True, timeout=60
+    )
+
+
+def _sandbox_containers() -> set[str]:
+    proc = _docker(
+        "ps",
+        "--all",
+        "--filter",
+        "label=ai.pydantic.workspace=true",
+        "--format",
+        "{{.Names}}",
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or f"docker ps 退出码 {proc.returncode}")
+    return {line.strip() for line in proc.stdout.splitlines() if line.strip()}
+
+
+def scenario_sandbox(client: Client, args: argparse.Namespace) -> bool:
+    print("\n######## 场景 · 每会话 Docker 沙箱 ########")
+    checks: list[Check] = []
+    try:
+        before = _sandbox_containers()
+    except Exception as exc:  # noqa: BLE001
+        print(f"  无法访问宿主机 docker CLI：{exc}")
+        return report(
+            "沙箱场景",
+            [Check("宿主机 docker CLI 可用（验收脚本需要查容器）", False, str(exc))],
+        )
+
+    conv = client.create_conversation()
+    cid = conv["id"]
+    print(f"  会话 {cid}")
+
+    # 第 1 轮：让 Agent 在沙箱里跑 python 取容器 hostname，写进 outputs/hostname.txt
+    turn1 = run_turn(
+        client,
+        cid,
+        "请用 shell 工具在沙箱里执行 `python3 -c \"import socket; print(socket.gethostname())\"`，"
+        "把输出（只保留主机名那一行）写入 outputs/hostname.txt，然后回复完成。不要做其他操作。",
+        decide=_make_decider(args),
+    )
+    print(f"  回复：{_compact(turn1.text, 160)}")
+    checks.append(
+        Check("第 1 轮对话流没有 error 事件", not turn1.errors, "; ".join(turn1.errors)[:200])
+    )
+
+    after1 = _sandbox_containers()
+    new_containers = sorted(after1 - before)
+    checks.append(
+        Check(
+            "对话后为这个会话新建了 1 个沙箱容器",
+            len(new_containers) == 1,
+            ", ".join(new_containers) or "没有新增容器",
+        )
+    )
+    container = new_containers[0] if len(new_containers) == 1 else None
+
+    outputs = _output_paths(client, cid)
+    hostname_file = outputs.get("outputs/hostname.txt")
+    content = (
+        client.download(hostname_file["id"]).decode("utf-8", "replace").strip()
+        if hostname_file
+        else ""
+    )
+    if container is not None:
+        inspected = _docker("inspect", "--format", "{{.Config.Hostname}}", container)
+        container_hostname = inspected.stdout.strip()
+    else:
+        container_hostname = ""
+    checks.append(
+        Check(
+            "outputs/hostname.txt 是容器 hostname（命令确实在容器里执行，不是宿主机）",
+            bool(container_hostname) and content == container_hostname,
+            f"文件内容={content!r}，容器 hostname={container_hostname!r}",
+        )
+    )
+
+    # 第 2 轮：同一会话再跑一次，应复用同一个容器，并验证容器与后端看到同一份工作区
+    turn2 = run_turn(
+        client,
+        cid,
+        "请用 shell 工具执行 `pwd`，把输出写入 outputs/pwd.txt，然后回复完成。不要做其他操作。",
+        decide=_make_decider(args),
+    )
+    print(f"  回复：{_compact(turn2.text, 160)}")
+    after2 = _sandbox_containers()
+    checks.append(
+        Check(
+            "同一会话第 2 轮复用同一个容器（没有新建容器）",
+            sorted(after2 - before) == new_containers,
+            f"新增容器：{', '.join(sorted(after2 - before)) or '无'}",
+        )
+    )
+    pwd_file = _output_paths(client, cid).get("outputs/pwd.txt")
+    pwd_content = (
+        client.download(pwd_file["id"]).decode("utf-8", "replace").strip()
+        if pwd_file
+        else ""
+    )
+    checks.append(
+        Check(
+            "第 2 轮产物 outputs/pwd.txt 可在工作区下载，内容是 /workspace",
+            pwd_content == "/workspace",
+            repr(pwd_content[:80]),
+        )
+    )
+
+    if container is not None:
+        mounts = _docker("inspect", "--format", "{{json .Mounts}}", container).stdout.strip()
+        try:
+            mount_list = json.loads(mounts)
+        except json.JSONDecodeError:
+            mount_list = []
+        destinations = [m.get("Destination") for m in mount_list]
+        checks.append(
+            Check(
+                "容器只挂载该会话自己的工作区目录到 /workspace",
+                "/workspace" in destinations and "/data/workspaces" not in destinations,
+                f"挂载点：{destinations}",
+            )
+        )
+        network = _docker(
+            "inspect", "--format", "{{.HostConfig.NetworkMode}}", container
+        ).stdout.strip()
+        checks.append(
+            Check("沙箱默认禁网（NetworkMode=none，D15）", network == "none", network)
+        )
+        listed = _docker("exec", container, "sh", "-c", "ls -A /workspace").stdout.split()
+        checks.append(
+            Check(
+                "容器工作区里只有该会话的 inputs/ 与 outputs/",
+                {"inputs", "outputs"} <= set(listed),
+                f"/workspace: {listed}",
+            )
+        )
+        outside = _docker(
+            "exec", container, "sh", "-c", "test ! -e /data/workspaces"
+        )
+        checks.append(
+            Check(
+                "容器里看不到宿主机/其他会话的工作区路径",
+                outside.returncode == 0,
+                f"exit={outside.returncode}",
+            )
+        )
+
+    # 删除会话：容器应被销毁、会话接口 404
+    usage = client.conversation(cid).get("usage", {})
+    client.delete_conversation(cid)
+    remaining = _sandbox_containers()
+    checks.append(
+        Check(
+            "删除会话后对应沙箱容器被销毁",
+            container is None or container not in remaining,
+            f"仍存在：{container if container in remaining else '无'}",
+        )
+    )
+    ok, detail = _expect_status(lambda: client.conversation(cid), 404)
+    checks.append(Check("删除会话后详情接口返回 404", ok, detail))
+    passed = report(f"沙箱场景（会话 {cid}）", checks)
+    print(f"  用量：{usage.get('runs')} runs，${usage.get('cost_usd')}")
+    return passed
+
+
+# --------------------------------------------------------------------------- #
 # 入口
 # --------------------------------------------------------------------------- #
 
@@ -1047,6 +1222,7 @@ def print_list() -> None:
     print("  approval  危险命令审批：拒绝后不执行、批准后执行")
     print("  limits    步数/预算上限体面收尾（需指向一个限额调低的后端，如 --base-url http://127.0.0.1:18000）")
     print("  isolation 多用户隔离：账号 B 看不到账号 A 的会话/文件，未登录 401（不调用模型）")
+    print("  sandbox   每会话 Docker 沙箱：命令在容器里执行、同会话复用容器、删除会话销毁容器（调用模型）")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1059,7 +1235,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--scenario",
         action="append",
-        choices=["approval", "limits", "isolation"],
+        choices=["approval", "limits", "isolation", "sandbox"],
         help="要跑的场景，可重复",
     )
     parser.add_argument("--approve", action="store_true", help="审批请求自动批准")
@@ -1111,6 +1287,8 @@ def main(argv: list[str] | None = None) -> int:
         results["limits"] = scenario_limits(client, args)
     if "isolation" in scenarios:
         results["isolation"] = scenario_isolation(client, args)
+    if "sandbox" in scenarios:
+        results["sandbox"] = scenario_sandbox(client, args)
 
     print("\n========== 汇总 ==========")
     for name, ok in results.items():

@@ -32,3 +32,7 @@ class ConversationLocks:
 
     def drop(self, conversation_id: str) -> None:
         self._locks.pop(conversation_id, None)
+
+    def is_locked(self, conversation_id: str) -> bool:
+        lock = self._locks.get(conversation_id)
+        return lock is not None and lock.locked()

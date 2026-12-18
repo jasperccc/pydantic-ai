@@ -14,6 +14,7 @@ from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.file_repository import FileRepository
 from app.repositories.run_repository import RunRepository
 from app.repositories.user_repository import UserRepository
+from app.sandbox.docker import DockerSandbox
 from app.services.auth_service import AuthService
 from app.services.chat_service import ChatService
 from app.services.conversation_service import ConversationService
@@ -46,6 +47,10 @@ def get_budget(request: Request) -> DailyBudget:
     return request.app.state.budget
 
 
+def get_sandbox(request: Request) -> DockerSandbox:
+    return request.app.state.sandbox
+
+
 def get_auth_service(db: AsyncSession = Depends(get_db)) -> AuthService:
     return AuthService(
         db,
@@ -61,6 +66,7 @@ def get_conversation_service(
     history: HarnessConversationHistory = Depends(get_history),
     agents: AgentRegistry = Depends(get_agents),
     locks: ConversationLocks = Depends(get_locks),
+    sandbox: DockerSandbox = Depends(get_sandbox),
 ) -> ConversationService:
     return ConversationService(
         db,
@@ -70,6 +76,7 @@ def get_conversation_service(
         history=history,
         agents=agents,
         locks=locks,
+        sandbox=sandbox,
     )
 
 
@@ -92,6 +99,7 @@ def get_chat_service(
     history: HarnessConversationHistory = Depends(get_history),
     runs: RunService = Depends(get_run_service),
     budget: DailyBudget = Depends(get_budget),
+    sandbox: DockerSandbox = Depends(get_sandbox),
 ) -> ChatService:
     return ChatService(
         conversations=ConversationRepository(db),
@@ -100,6 +108,7 @@ def get_chat_service(
         history=history,
         runs=runs,
         budget=budget,
+        sandbox=sandbox,
         request_limit=settings.request_limit,
         min_run_budget_usd=settings.min_run_budget_usd,
     )

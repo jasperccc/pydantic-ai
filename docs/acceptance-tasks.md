@@ -8,7 +8,7 @@
 脚本对正在运行的服务发真实 HTTP 请求（**会真实调用模型、产生费用**），每次运行先注册一个临时账号（随机邮箱/密码，Cookie 会话）再跑；跑完打印每项检查的 PASS/FAIL，产物与对话记录保存在 `data/acceptance/<时间>-<任务>/`。
 
 ```bash
-# 1. 起服务（三容器）
+# 1. 起服务（三容器 + 构建沙箱镜像的 sandbox 服务；首次构建沙箱镜像要装依赖，耗时几分钟）
 docker compose up -d --build
 curl -s http://localhost/api/health
 
@@ -24,6 +24,9 @@ python3 scripts/acceptance.py --scenario approval
 
 # 4.5 多用户隔离场景（不调用模型：账号 B 看不到 A 的会话/文件，未登录 401）
 python3 scripts/acceptance.py --scenario isolation
+
+# 4.6 沙箱场景（调用模型：命令在容器里执行、同会话复用容器、容器只挂自己工作区、默认禁网、删除会话销毁容器）
+python3 scripts/acceptance.py --scenario sandbox --approve
 
 # 5. 限额场景：另起一个调低限额的临时后端，把脚本指过去（不影响主服务）
 docker compose run --rm -d -p 127.0.0.1:18000:8000 -e REQUEST_LIMIT=3 backend
@@ -108,9 +111,18 @@ python3 scripts/acceptance.py --scenario limits --base-url http://127.0.0.1:1800
 - **步数上限**：临时后端 `REQUEST_LIMIT=3`。`Coder` 自带的 `WrapUpAtLimits` 把最后一次允许的请求变成总结答复（禁用工具），run 正常结束、消息落库。
 - **预算上限**：临时后端 `DAILY_BUDGET_USD=<已花 + 0.012>`。`BudgetWrapUp`（继承 `WrapUpAtLimits`）在「本次 run 已花 + 预估再跑两步 > 当日剩余预算 - 收尾预留（`BUDGET_RESERVE_USD`，默认 $0.01）」时触发总结收尾；`SpendLimits` 仍是每日硬闸门。剩余预算低于 `MIN_RUN_BUDGET_USD`（默认 $0.01）时新消息直接返回 429 `budget_exhausted` 并说明。
 
+## 场景 · 每会话 Docker 沙箱
+
+需要宿主机有 `docker` CLI（脚本用它在宿主机查/操作容器），会真实调用模型（两轮）：
+
+1. 第 1 轮让 Agent 在沙箱里执行 `python3 -c "import socket; print(socket.gethostname())"` 并写入 `outputs/hostname.txt` → 检查新增了 1 个带 `ai.pydantic.workspace=true` 标签的容器，且产物内容等于容器 hostname（证明命令在容器里而不是宿主机）。
+2. 第 2 轮让 Agent 执行 `pwd` 写入 `outputs/pwd.txt` → 检查没有新建容器（复用同一个）、产物可下载且内容是 `/workspace`。
+3. 检查容器 `docker inspect`：挂载点只有 `/workspace`（没有 `/data/workspaces`）、`NetworkMode=none`（D15）；容器里 `ls -A /workspace` 只有本会话的 `inputs/`、`outputs/` 等，`/data/workspaces` 不存在（看不到宿主机/其他会话的工作区）。
+4. 删除会话 → 检查容器被销毁、会话详情接口 404。
+
 ## 验收记录
 
-<!-- 每次跑完在下面追加一行；环境：本机 Docker Compose 三容器 + 真实 DeepSeek 模型 -->
+<!-- 每次跑完在下面追加一行；环境：本机 Docker Compose（nginx/backend/postgres + 沙箱容器 workbench-sandbox:local）+ 真实 DeepSeek 模型 -->
 
 | 日期 | 项目 | 结果 | 备注 |
 |---|---|---|---|
@@ -123,5 +135,8 @@ python3 scripts/acceptance.py --scenario limits --base-url http://127.0.0.1:1800
 | 2026-12-19 | T4 小工具 | PASS | 会话 `203f6ffc-9b6a-4f35-91af-e03a72e80089`；`wordcount.py` + `test_wordcount.py`，实跑校验 JSON；首次产物含 `__pycache__`，过滤后重跑；1 run / 5 步 / $0.0127 |
 | 2026-12-19 | T5 多步任务 | PASS | 会话 `4f92bea1-2af8-48b0-afe8-0582971e0694`；`brief.md`（华东 -45.08%、联网背景 + 来源）+ `rm -rf tmp` 审批通过；首次因搜索源超时失败，启用 `ReportToolErrors()` 后重跑；2 runs / 15 步 / $0.0805 |
 | 2026-12-19 | 多用户隔离（`--scenario isolation`） | PASS | 账号 B 看不到 A 的会话列表、会话详情/历史/文件/文件下载/发消息均 404；未登录与退出后 401；T4 在登录态下重跑 PASS（1 run / $0.0144） |
+| 2026-12-19 | 每会话 Docker 沙箱（`--scenario sandbox --approve`） | PASS | 11 项全过：命令在容器内执行（产物 hostname 与容器一致）、第 2 轮复用同一容器、只挂载本会话工作区到 `/workspace`、`NetworkMode=none`、容器内看不到 `/data/workspaces`、删除会话销毁容器；2 runs |
+| 2026-12-19 | 沙箱闲置回收与恢复 | PASS | 回收任务（`idle_minutes=0` 实跑）销毁容器并清空 `workspace_ref`；下一轮自动新建容器并读回旧产物 `outputs/keep.txt` → `outputs/after.txt`；手动 `docker rm -f` 场景同样自动恢复 |
+| 2026-12-19 | T1 数据报告（沙箱内重跑） | PASS | 会话 `90458756-e3e9-4a98-affa-c363ac21f10f`；沙箱内 pandas + matplotlib（Noto Sans CJK 中文字体正常）产出 `report.md`（2043 字）+ `chart.png`（91KB），zip 下载正常；1 run / $0.0276 |
 
-> 汇总：T1–T5 5/5 通过；验收当天累计花费约 $0.245（每日预算 $2）。
+> 汇总：T1–T5 5/5 通过（阶段 1 本地工作区，T1 已在沙箱内重跑通过）；验收当天累计花费约 $0.28（每日预算 $2）。

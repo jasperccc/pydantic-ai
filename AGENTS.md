@@ -18,7 +18,8 @@
 - 包管理只用 **uv**（后端）和 **npm**（前端，锁文件 `package-lock.json`；本机 pnpm 装依赖会报 EIO，不要用 pnpm / yarn / bun）。
 - 不提交、不打印 `.env` 与任何密钥；日志不打印 key。
 - 一个事实只写在一个文档里；改行为先改文档。
-- 阶段 2 进行中：登录与多用户隔离已实现（邮箱+密码 + HttpOnly Cookie 会话，数据按 `user_id` 隔离，每日预算按用户分桶）；每会话 Docker 沙箱、权限细化等按 `docs/roadmap.md` 推进；模型仍固定 DeepSeek。
+- 阶段 2 进行中：登录与多用户隔离、每会话 Docker 沙箱已实现（邮箱+密码 + HttpOnly Cookie 会话，数据按 `user_id` 隔离，每日预算按用户分桶；Agent 命令在每会话独立容器 `workbench-sandbox:local` 里执行，工作区卷子路径挂载到 `/workspace`，默认禁网、闲置回收）；权限细化等按 `docs/roadmap.md` 推进；模型仍固定 DeepSeek。
+- 沙箱镜像在 `sandbox/Dockerfile`，`docker compose up -d --build` 会通过 `sandbox` 服务自动构建 `workbench-sandbox:local`；改了 `sandbox/Dockerfile` 后同样用 compose 重建镜像。backend 依赖挂载的 `/var/run/docker.sock`（仅本机/可信内网）。
 - 会话历史/分支由 Harness 的 `PostgresConversationStore` 管理，不要用 ORM 去动 Harness 自动建的表（前缀 `step_persistence`）。
 
 ## 前端质量门禁

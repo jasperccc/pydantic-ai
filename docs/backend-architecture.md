@@ -14,7 +14,7 @@
 | 请求响应模型 | `app/schemas/` | Pydantic 模型 | 数据库 |
 | 数据库连接 | `app/db/session.py` | `engine` + `SessionLocal` | — |
 | 横切 | `app/core/` | `config`、`exceptions`（AppError 子类 + ErrorCode）、`exception_handlers`、`observability` | 业务逻辑 |
-| 外部能力 | `app/agents/`、`app/storage/`、`app/harness/`、`app/locks.py` | agent 构建与缓存、工作区存储、harness 会话存储适配、会话锁 | 业务规则 |
+| 外部能力 | `app/agents/`、`app/sandbox/`、`app/storage/`、`app/harness/`、`app/locks.py` | agent 构建与缓存、Docker 沙箱、工作区存储、harness 会话存储适配、会话锁 | 业务规则 |
 | 纯函数 | `app/utils/` | 命名、标题、计价、文件规则 | 任何 IO / DB / FastAPI |
 
 依赖方向（`tests/test_architecture.py` 用 ast 守着）：
@@ -30,17 +30,20 @@
 - repository 不 commit；service 在用例结束时 `await self._db.commit()`，一个用例一个事务。
 - 普通接口：`get_db` 每个请求一个 session（`app/dependencies/database.py`），service 构造时拿到 `db` 和需要的 repository。
 - 流式对话：`on_complete` / 取消 / 失败发生在请求 session 之外，`RunService` 拿的是 `SessionLocal` 工厂，每个方法 `async with self._session_factory() as db` 自己开短事务；`complete` 把「写 run + 更新会话标题 / last_run_at + 对账 files」放在**同一个事务**提交。
-- 删除会话：先删 Harness store（失败仅告警）→ drop agent / lock → 删 DB 行 → commit → 删工作区目录。
+- 删除会话：先删 Harness store（失败仅告警）→ drop agent / lock → 删 DB 行 → commit → 销毁沙箱容器（失败仅告警）→ 删工作区目录。
 
 ## 3. 外部能力（没有 Protocol 抽象）
 
 | 模块 | 类 | 说明 |
 |---|---|---|
 | `app/storage/local.py` | `LocalStorage` | 工作区读写、产物扫描（忽略隐藏文件/`__pycache__`/`.pyc`）、打包 zip；`StoredOutput` 也定义在这里 |
-| `app/locks.py` | `ConversationLocks` | 同一会话同一时刻只允许一个 run；忙时抛 `ConversationBusy` |
-| `app/agents/factory.py` | `build_spend_limits` / `build_agent` | 进程级 `SpendLimits`（`PostgresSpendStore`）；按工作区与 `DailyBudget` 装配 Agent（含 `ReportToolErrors`、`BudgetWrapUp`） |
+| `app/sandbox/docker.py` | `DockerSandbox` | 封装 harness `DockerContainer`：按会话构造 capability（镜像、资源限额、工作区卷子路径挂载）、销毁/检查/列出容器 |
+| `app/sandbox/refs.py` | `format_ref` / `parse_ref` / `ref_from_result` | 数据库 `workspace_ref` 文本（`docker:<容器名>`）与 `WorkspaceRef` 互转 |
+| `app/locks.py` | `ConversationLocks` | 同一会话同一时刻只允许一个 run；忙时抛 `ConversationBusy`；`is_locked()` 供回收任务跳过正在跑的会话 |
+| `app/agents/factory.py` | `build_spend_limits` / `build_agent` | 进程级 `SpendLimits`（`PostgresSpendStore`）；按 workspace capability（`DockerContainer`）与 `DailyBudget` 装配 Agent（含 `ReportToolErrors`、`BudgetWrapUp`） |
 | `app/agents/budget_wrap_up.py` | `BudgetWrapUp` | 继承 `WrapUpAtLimits`，用当日剩余预算与 `BUDGET_RESERVE_USD` 软预测触发收尾 |
-| `app/agents/registry.py` | `AgentRegistry` | 按会话缓存 Agent（LRU 上限 100），内部调 `factory.build_agent(workspace, budget)` |
+| `app/agents/registry.py` | `AgentRegistry` | 按会话缓存 Agent（LRU 上限 100），内部调 `factory.build_agent(sandbox.capability(cid), budget)` |
+| `app/services/sandbox_reaper.py` | `SandboxReaper` | lifespan 里起的定时任务：回收闲置会话容器（清空 `workspace_ref`）与无主孤儿容器；工作区文件保留在卷里 |
 | `app/harness/store.py` | `HarnessConversationHistory` | 封装 `PostgresConversationStore` 与 `VercelAIAdapter.dump_messages` |
 | `app/harness/budget.py` | `DailyBudget` | 读 `SpendLimits.status()` 算当日剩余美元（`remaining_usd()`） |
 
@@ -57,7 +60,7 @@ service 构造参数直接标注这些具体类；测试传入 `tests/fakes.py` 
 
 - `api/chat.py`：只做「取 session → 调 `VercelAIAdapter.dispatch_request` → 失败时 `abort` → 包装 `body_iterator`」。
 - `services/chat_service.py`：
-  - `begin()`：校验会话归属 → 加会话锁 → 查当日剩余预算，低于 `MIN_RUN_BUDGET_USD` 抛 `BudgetExhausted`（429，不建 run，释放锁）→ 建 run → 取 agent；任一步失败释放锁并标记 run 失败。
+  - `begin()`：校验会话归属 → 加会话锁 → 查当日剩余预算，低于 `MIN_RUN_BUDGET_USD` 抛 `BudgetExhausted`（429，不建 run，释放锁）→ 建 run → 取 agent → 解析 `conversations.workspace_ref` 并检查沙箱容器是否还在（在就传 ref 续用；没有/不在了传 `'new'` 强制新建，不能传 `None`，否则会沿用历史消息里的旧 ref）；任一步失败释放锁并标记 run 失败。
   - `complete()`：转交 `RunService.complete`。
   - `abort()`：dispatch 失败时标记 run 失败并释放锁。
   - `wrap_stream()`：流正常结束 / 异常 / 取消 / 断连分别落 run 状态；**先释放锁再做落库**，避免客户端收到 `finish` 后立刻发审批 / 追问被误判 409。
@@ -68,7 +71,7 @@ service 构造参数直接标注这些具体类；测试传入 `tests/fakes.py` 
 |---|---|---|
 | utils / 纯函数 | 纯函数单测 | `tests/test_utils.py` |
 | services | `tests/fakes.py` 的 `FakeDb` + 假 repo / history / agents，不连库 | `test_file_service.py`、`test_conversation_service.py`、`test_chat_service.py` |
-| 外部能力 | 单测（阶段 2 补 repository 集成测试） | `test_locks.py`、`test_budget.py`、`test_budget_wrap_up.py`、`test_storage.py`、`test_auth_service.py`、`test_passwords.py` |
+| 外部能力 | 单测（阶段 2 补 repository 集成测试） | `test_locks.py`、`test_budget.py`、`test_budget_wrap_up.py`、`test_storage.py`、`test_auth_service.py`、`test_passwords.py`、`test_sandbox.py`、`test_sandbox_reaper.py` |
 | 分层约束 | ast 检查 import 方向 | `test_architecture.py` |
 
 命令：`cd backend && uv run pytest`、`uv run ruff check app tests alembic`、`uv run ruff format app tests alembic`。

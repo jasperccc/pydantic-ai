@@ -1,6 +1,6 @@
 # 通用任务工作台 · 开发文档
 
-> 一页纸看懂全貌。状态：**阶段 1 最小闭环已完成并通过验收**；**阶段 2 进行中**：登录与多用户隔离已上线（邮箱+密码 + Cookie 会话，账号间会话/文件/产物隔离，每日预算按用户分桶），下一步是每会话 Docker 沙箱等。本目录是项目的唯一事实来源。
+> 一页纸看懂全貌。状态：**阶段 1 最小闭环已完成并通过验收**；**阶段 2 进行中**：登录与多用户隔离、每会话 Docker 沙箱已上线（邮箱+密码 + Cookie 会话，账号间会话/文件/产物隔离，每日预算按用户分桶，Agent 命令在每会话独立容器里执行、默认禁网、闲置回收），下一步是权限规则细化、安全加固、审计等。
 
 ## 这是什么
 
@@ -25,8 +25,8 @@
 | 后端 | Python 3.13、uv、FastAPI + Uvicorn、SQLAlchemy 2.0（async）+ Alembic + asyncpg |
 | Agent | Pydantic AI + pydantic-ai-harness（0.82.x，锁版本）：`Coder` + WebSearch/WebFetch + Permissions + SpendLimits + ReportToolErrors + `BudgetWrapUp` |
 | 数据库 | 只用 PostgreSQL（会话历史用 `PostgresConversationStore`，业务表同库） |
-| 执行环境 | 阶段 1 用 `LocalWorkspace`；阶段 2 起每会话一个 Docker 沙箱 |
-| 部署 | nginx + Docker Compose（nginx / backend / postgres 三个服务） |
+| 执行环境 | 每会话一个 Docker 沙箱容器（harness `DockerContainer` + 镜像 `workbench-sandbox:local`，默认禁网） |
+| 部署 | nginx + Docker Compose（nginx / backend / postgres 三个常驻服务 + 构建沙箱镜像的 `sandbox` 服务） |
 | 模型 | 默认 `deepseek:deepseek-v4-pro`（`DEEPSEEK_API_KEY`） |
 | 可观测 | OpenTelemetry → Logfire |
 
@@ -41,7 +41,8 @@
 - [x] Docker Compose 已在本机启动并验证 `http://localhost`（nginx / backend / postgres 走内网 `pydantic-ai`）
 - [x] 用真实任务跑一遍 T1–T5 验收（5/5 通过，见 [acceptance-tasks.md](acceptance-tasks.md)）；审批、步数上限、预算上限场景均通过
 - [x] 阶段 2-1：登录与多用户隔离（邮箱+密码、Cookie 会话、接口按用户校验归属、按用户每日预算）
-- [ ] 阶段 2 其余：每会话 Docker 沙箱、权限规则细化、安全加固、审计、暗色/重新生成/多模型、HTTPS/备份/CI（见 [roadmap.md](roadmap.md)）
+- [x] 阶段 2-2：每会话 Docker 沙箱（`workbench-sandbox:local` 镜像、`DockerContainer` 每会话一个容器、工作区卷子路径挂载、`workspace_ref` 续用/回写、删除会话销毁、闲置/孤儿容器回收、默认禁网与资源限额）
+- [ ] 阶段 2 其余：权限规则细化、安全加固、审计、暗色/重新生成/多模型、HTTPS/备份/CI（见 [roadmap.md](roadmap.md)）
 
 ## 文档地图（按这个顺序读）
 

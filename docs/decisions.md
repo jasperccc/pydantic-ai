@@ -14,7 +14,7 @@
 | D5 | 部署：nginx + Docker Compose | 同域部署，PostgreSQL 也在 Compose 里 |
 | D6 | 旧的实验文件开工时删除 | `examples/`、`playground/`、`pyproject.toml`、`uv.lock`、`.venv/`、`.gitignore`，删前再列一次清单 |
 | D7 | 第一版 Agent 形态 | 一个主 Agent（`Coder` + 按需能力），不做多 Agent 编排 |
-| D8 | 沙箱方案 | 开发用 `LocalWorkspace`；上线每会话一个 Docker 容器（备选 E2B/Modal 云沙箱） |
+| D8 | 沙箱方案 | 每会话一个 Docker 容器：harness `DockerContainer` + 自建镜像 `workbench-sandbox:local`（阶段 2 已实现，见 C10）；备选 E2B/Modal 云沙箱 |
 | D9 | 审批与预算 | `Permissions(mode="auto")` 危险命令弹审批 + 关键工具 `requires_approval=True` + 每用户每日 `SpendLimits` |
 | D10 | 交付物约定 | Agent 把最终产物写到工作区 `outputs/` 目录，系统自动收集展示 |
 | D11 | 登录 | 阶段 1 单用户（固定 `user_id="local"`）；阶段 2 用邮箱 + 密码（已实现，见 C9） |
@@ -66,6 +66,7 @@
 | C7 | 启动顺序：postgres 健康检查通过 → backend 先 `alembic upgrade head` 再起 uvicorn |
 | C8 | 后端目录：按层扁平命名 `api · core · schemas · services · repositories · models · db · dependencies · agents · storage · harness · locks.py · utils`；repository 不 commit、service 管事务、错误统一在 `core/exceptions.py`；不引入 Protocol 端口与 UnitOfWork；依赖方向由 `tests/test_architecture.py` 守护 |
 | C9 | 认证与会话：邮箱 + 密码（密码用标准库 scrypt 加盐哈希）；`auth_sessions` 表只存会话 token 的 SHA-256 哈希与过期时间（默认 30 天）；登录态用 HttpOnly + SameSite=Lax Cookie（`wb_session`，HTTPS 后开 `COOKIE_SECURE`）；所有会话/文件/聊天接口按 `current_user` 的 `user_id` 校验归属，越权统一返回 404 |
+| C10 | 沙箱：每会话一个 Docker 容器（`DockerContainer`，镜像 `workbench-sandbox:local`：Python 3.13 + B4 库 + node/rg/git + `fonts-noto-cjk`，非 root uid 1000）；会话工作区目录通过工作区命名卷的 `volume-subpath=<conversation_id>` 挂到容器 `/workspace`（容器只看到自己会话的 inputs/outputs，后端读写同一份文件）；`conversations.workspace_ref` 存 `docker:<容器名>`，下一轮/审批 `workspace=ref` 挂回旧容器；run 结束后回写 `result.workspace.ref`；删除会话销毁容器并删目录；闲置（默认 30 分钟）与孤儿容器定时回收（工作区文件保留，下次对话新建容器挂回同一目录）；默认 `--network none`（D15），加 `--memory/--cpus/--pids-limit` 限额 |
 
 ## 五、U 前端（原 D 组）
 
@@ -83,10 +84,10 @@
 
 | 编号 | 约定 |
 |---|---|
-| E1 | Compose 三个服务都在自定义内网 `pydantic-ai`（compose 里 `name: pydantic-ai` 固定网络名）：nginx（唯一对外，映射 80；443 阶段 2 上 HTTPS 再加，静态 + 反代 `/api`）、backend（8000 仅内网）、postgres（5432 仅内网，不映射宿主端口）；账号密码统一放 `.env` 的 `POSTGRES_*`；三个服务都有 healthcheck，nginx 等 backend 健康后再启动；日志 json-file 10m×3；基础镜像固定小版本 |
+| E1 | Compose 服务都在自定义内网 `pydantic-ai`（compose 里 `name: pydantic-ai` 固定网络名）：nginx（唯一对外，映射 80；443 阶段 2 上 HTTPS 再加，静态 + 反代 `/api`）、backend（8000 仅内网，挂 `/var/run/docker.sock` 调宿主机 Docker 起每会话沙箱容器）、postgres（5432 仅内网，不映射宿主端口）；另有只跑 `true` 就退出的 `sandbox` 服务，仅用于让 `docker compose up --build` 顺带构建 `workbench-sandbox:local` 镜像（backend `depends_on` 等它完成）；账号密码统一放 `.env` 的 `POSTGRES_*`；backend/nginx 有 healthcheck，nginx 等 backend 健康后再启动；日志 json-file 10m×3；基础镜像固定小版本 |
 | E2 | nginx：`proxy_buffering off`、`proxy_read_timeout 3600s`、`client_max_body_size 25m`、HTTP/1.1 |
-| E3 | 镜像：`backend/Dockerfile`（`python:3.13.18-slim` + `uv:0.14.0` 多阶段）、`frontend/Dockerfile`（`node:22.24-alpine` 构建 `dist/` 后拷进 `nginx:1.31.11-alpine`，同时托管静态文件并反代 `/api`）；nginx 配置放 `deploy/nginx/nginx.conf`，compose 只读挂载整个 `deploy/nginx` 目录 |
-| E4 | 卷与配置：命名卷 `pgdata`、`workspaces`（固定名 `pydantic-ai_pgdata`、`pydantic-ai_workspaces`）；`.env` 用 env_file 注入，不进镜像 |
+| E3 | 镜像：`backend/Dockerfile`（`python:3.13.18-slim` + `uv:0.14.0` 多阶段 + apt 装 `docker-cli`）、`frontend/Dockerfile`（`node:22.24-alpine` 构建 `dist/` 后拷进 `nginx:1.31.11-alpine`，同时托管静态文件并反代 `/api`）、`sandbox/Dockerfile`（`python:3.13.18-slim` + B4 库 + node/rg/git + `fonts-noto-cjk`，非 root `sandbox` uid 1000）；nginx 配置放 `deploy/nginx/nginx.conf`，compose 只读挂载整个 `deploy/nginx` 目录 |
+| E4 | 卷与配置：命名卷 `pgdata`、`workspaces`（固定名 `pydantic-ai_pgdata`、`pydantic-ai_workspaces`）；backend 用 `SANDBOX_WORKSPACE_VOLUME=pydantic-ai_workspaces` 让沙箱容器按卷子路径挂工作区（本机直接跑 backend 时留空，改为 bind mount `WORKSPACE_ROOT/<会话 ID>`）；`.env` 用 env_file 注入，不进镜像 |
 | E5 | 访问：本地 `http://localhost`（80），不做 HTTPS；阶段 2 上线再加 443 映射与证书 |
 
 ## 七、F 验收与质量
@@ -127,3 +128,11 @@
   - `SpendLimits` 的每日预算改为按用户分桶（`Budget.scope=lambda ctx: ctx.deps.user_id`，`dispatch_request(deps=AgentDeps(user_id=...))`）；`DailyBudget.remaining_usd(user_id)` 与 `ChatService.begin`、`BudgetWrapUp` 同步按用户读取。
   - 前端新增 `AuthPage`（登录/注册切换）、`useMe/useLogin/useRegister/useLogout`、401 自动回登录页、侧栏账号信息与退出登录。
   - `scripts/acceptance.py` 适配登录（每次注册临时账号 + Cookie），新增 `--scenario isolation`（账号 B 看不到 A 的会话/文件，未登录 401）。
+- 2026-12-19 阶段 2 每会话 Docker 沙箱（D8/C10/E1/E3/E4 更新）：
+  - 新增 `sandbox/Dockerfile`（`workbench-sandbox:local`：Python 3.13 + B4 库 + node/rg/git + `fonts-noto-cjk`，非 root uid 1000），apt 默认换清华镜像源（`ARG APT_MIRROR` 可改回）；compose 增加只跑 `true` 的 `sandbox` 构建服务。
+  - `backend` 换用 `DockerContainer`（`app/sandbox/docker.py` 封装）：每会话一个容器，工作区目录用命名卷 `volume-subpath=<会话 ID>` 挂到 `/workspace`（本机开发无卷时 bind mount），`--memory/--cpus/--pids-limit` 限额，默认 `--network none`。
+  - `conversations.workspace_ref` 存 `docker:<容器名>`：`ChatService.begin` 校验容器是否还在（不在就新建），`dispatch_request(workspace=ref)` 续用旧容器，`RunService.complete` 回写 `result.workspace.ref`。
+  - `LocalStorage.ensure_workspace` 把会话目录与 `outputs/` 设为 0777、`inputs/` 0755（沙箱非 root 用户可写产物、只读输入）；上传/产物/下载仍走本地卷，无需同步。
+  - 删除会话销毁容器（`DockerContainer.destroy`）并删目录；`SandboxReaper` 定时回收闲置会话容器与无主孤儿容器，清空 `workspace_ref`（工作区文件保留，下次对话新容器挂回同一目录）。
+  - backend 镜像装 `docker-cli`，compose 挂 `/var/run/docker.sock`（能访问 socket 即拥有宿主机 Docker 管理权限，仅本机/可信内网；Docker 容器不是强安全边界）。
+  - 新增 `tests/test_sandbox.py`、`tests/test_sandbox_reaper.py` 并适配 `test_chat_service` / `test_conversation_service` / `test_storage`；`scripts/acceptance.py` 新增 `--scenario sandbox`。
