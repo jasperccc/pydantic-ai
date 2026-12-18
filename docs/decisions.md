@@ -112,3 +112,4 @@
 - 2026-12-18 后端分层调整（C8）：由 `api/application/domain/infra/core` + ports + UnitOfWork 改为按层扁平目录（参照课程项目），删掉 Protocol 端口与 UoW，service 直接拿 db 与 repo；API 路径、表结构、前端行为不变。
 - 2026-12-18 后端去掉 `api/v1` 中间层：路由直接放 `app/api/`，`api_router` 挂 `/api` 前缀。
 - 2026-12-18 前端架构调整（U7）：拆 `App.tsx` 为 `QueryClientProvider + ErrorBoundary + AppShell`，新增 `api / queries / hooks / ui / layout / chat / workspace` 分层；引入 `@tanstack/react-query` 与 `vitest`，移除未使用的 `motion`、`react-resizable-panels`；会话 ID 同步 URL `?c=`；`docs/frontend.md` §3/§4 已同步。
+- 2026-12-18 去掉 `vite.config.ts` 的 `server.proxy`：接口统一走同源 `/api/...`，由 `deploy/nginx/nginx.conf` 反代到 Docker 内网 `backend:8000`；vite 配置只保留构建相关（插件 + `@` 别名）。

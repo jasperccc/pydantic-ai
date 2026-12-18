@@ -55,6 +55,8 @@ frontend/src/
 
 **依赖方向**：`components → hooks / queries → api`、`components → lib`；`api` 不 import `queries` / `components`，`queries` 不 import `components`，`lib` 不依赖 React。组件之间优先复用 `ui/`，跨功能复用走 `lib/` 或 `hooks/`。路径别名 `@/` 指向 `src/`（vite `resolve.alias` + tsconfig `paths`）。
 
+**接口访问**：前端只发同源相对路径 `/api/...`，不写后端地址。开发与部署都通过 nginx 入口 `http://localhost` 访问，`deploy/nginx/nginx.conf` 把 `/api/` 反代到 Docker 内网 `backend:8000`；`vite.config.ts` 只保留构建配置（插件 + `@` 别名），不放本地 dev proxy。`npm run dev` 仅用于无接口的静态界面预览。
+
 **三条状态规则**：
 
 1. **服务端状态只走 TanStack Query**，不要在组件里 `useEffect + fetch`。queryKey 统一在 `queries/keys.ts`：`['config']`、`['conversations']`、`['conversation', id]`、`['messages', id]`、`['files', id]`、`['fileText', fileId]`。写操作走 `useMutation`，成功后更新或 invalidate 对应 key。会话列表为空时由 `fetchConversations` 自动建一个，不额外写启动 effect。

@@ -35,10 +35,10 @@ cd backend && uv sync && uv run uvicorn app.main:app --reload --port 8000
 cd backend && uv run pytest
 
 # 前端
-cd frontend && npm ci && npm run dev         # http://localhost:5173，/api 代理到 8000
-cd frontend && npm run build
+cd frontend && npm ci
+cd frontend && npm run build                 # 类型检查 + 产物构建
 cd frontend && npm test                      # vitest（lib/ 纯函数）
 
-# 一键起整套（nginx + backend + postgres）
+# 本地访问统一走 nginx（前端同域，/api/ 由 deploy/nginx/nginx.conf 反代到 Docker 内网 backend:8000）
 docker compose up -d --build                 # http://localhost
 ```
