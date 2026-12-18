@@ -36,10 +36,13 @@
 
 | 模块 | 类 | 说明 |
 |---|---|---|
-| `app/storage/local.py` | `LocalStorage` | 工作区读写、产物扫描、打包 zip；`StoredOutput` 也定义在这里 |
+| `app/storage/local.py` | `LocalStorage` | 工作区读写、产物扫描（忽略隐藏文件/`__pycache__`/`.pyc`）、打包 zip；`StoredOutput` 也定义在这里 |
 | `app/locks.py` | `ConversationLocks` | 同一会话同一时刻只允许一个 run；忙时抛 `ConversationBusy` |
-| `app/agents/registry.py` | `AgentRegistry` | 按会话缓存 Agent（LRU 上限 100），内部调 `factory.build_agent` |
+| `app/agents/factory.py` | `build_spend_limits` / `build_agent` | 进程级 `SpendLimits`（`PostgresSpendStore`）；按工作区与 `DailyBudget` 装配 Agent（含 `ReportToolErrors`、`BudgetWrapUp`） |
+| `app/agents/budget_wrap_up.py` | `BudgetWrapUp` | 继承 `WrapUpAtLimits`，用当日剩余预算与 `BUDGET_RESERVE_USD` 软预测触发收尾 |
+| `app/agents/registry.py` | `AgentRegistry` | 按会话缓存 Agent（LRU 上限 100），内部调 `factory.build_agent(workspace, budget)` |
 | `app/harness/store.py` | `HarnessConversationHistory` | 封装 `PostgresConversationStore` 与 `VercelAIAdapter.dump_messages` |
+| `app/harness/budget.py` | `DailyBudget` | 读 `SpendLimits.status()` 算当日剩余美元（`remaining_usd()`） |
 
 service 构造参数直接标注这些具体类；测试传入 `tests/fakes.py` 里的假对象（鸭子类型），不需要 Protocol 文件。
 
@@ -52,7 +55,7 @@ service 构造参数直接标注这些具体类；测试传入 `tests/fakes.py` 
 
 - `api/chat.py`：只做「取 session → 调 `VercelAIAdapter.dispatch_request` → 失败时 `abort` → 包装 `body_iterator`」。
 - `services/chat_service.py`：
-  - `begin()`：校验会话归属 → 加会话锁 → 建 run → 取 agent；任一步失败释放锁并标记 run 失败。
+  - `begin()`：校验会话归属 → 加会话锁 → 查当日剩余预算，低于 `MIN_RUN_BUDGET_USD` 抛 `BudgetExhausted`（429，不建 run，释放锁）→ 建 run → 取 agent；任一步失败释放锁并标记 run 失败。
   - `complete()`：转交 `RunService.complete`。
   - `abort()`：dispatch 失败时标记 run 失败并释放锁。
   - `wrap_stream()`：流正常结束 / 异常 / 取消 / 断连分别落 run 状态；**先释放锁再做落库**，避免客户端收到 `finish` 后立刻发审批 / 追问被误判 409。
@@ -63,7 +66,7 @@ service 构造参数直接标注这些具体类；测试传入 `tests/fakes.py` 
 |---|---|---|
 | utils / 纯函数 | 纯函数单测 | `tests/test_utils.py` |
 | services | `tests/fakes.py` 的 `FakeDb` + 假 repo / history / agents，不连库 | `test_file_service.py`、`test_conversation_service.py`、`test_chat_service.py` |
-| 外部能力 | 单测（阶段 2 补 repository 集成测试） | `test_locks.py` |
+| 外部能力 | 单测（阶段 2 补 repository 集成测试） | `test_locks.py`、`test_budget.py`、`test_budget_wrap_up.py`、`test_storage.py` |
 | 分层约束 | ast 检查 import 方向 | `test_architecture.py` |
 
 命令：`cd backend && uv run pytest`、`uv run ruff check app tests alembic`、`uv run ruff format app tests alembic`。

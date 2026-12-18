@@ -1,6 +1,6 @@
 # 通用任务工作台 · 开发文档
 
-> 一页纸看懂全貌。状态：**阶段 1 最小闭环已实现**（前后端可跑、真实模型对话/工具/审批/产物已验证；Docker 部署文件已写好，待你在本机执行 `docker compose up -d --build` 验证）。本目录是项目的唯一事实来源。
+> 一页纸看懂全貌。状态：**阶段 1 最小闭环已完成并通过验收**（T1–T5 端到端 5/5 通过、危险命令审批、步数与预算上限收尾均已验证；`docker compose up -d --build` 三容器一键启动）。下一步是阶段 2（隔离与多用户）。本目录是项目的唯一事实来源。
 
 ## 这是什么
 
@@ -23,11 +23,11 @@
 | 前端 | Vite + React + TypeScript、Tailwind、TanStack Query、`useChat`（AI SDK 6）；手写组件 + Streamdown |
 | 通信 | Vercel AI SDK 数据流：SSE，后端用 Pydantic AI 自带的 `VercelAIAdapter`，`sdk_version=6` |
 | 后端 | Python 3.13、uv、FastAPI + Uvicorn、SQLAlchemy 2.0（async）+ Alembic + asyncpg |
-| Agent | Pydantic AI + pydantic-ai-harness（0.82.x，锁版本）：`Coder` + WebSearch/WebFetch + Permissions + SpendLimits |
+| Agent | Pydantic AI + pydantic-ai-harness（0.82.x，锁版本）：`Coder` + WebSearch/WebFetch + Permissions + SpendLimits + ReportToolErrors + `BudgetWrapUp` |
 | 数据库 | 只用 PostgreSQL（会话历史用 `PostgresConversationStore`，业务表同库） |
 | 执行环境 | 阶段 1 用 `LocalWorkspace`；阶段 2 起每会话一个 Docker 沙箱 |
 | 部署 | nginx + Docker Compose（nginx / backend / postgres 三个服务） |
-| 模型 | 默认 `deepseek:deepseek-chat`（`DEEPSEEK_API_KEY`） |
+| 模型 | 默认 `deepseek:deepseek-v4-pro`（`DEEPSEEK_API_KEY`） |
 | 可观测 | OpenTelemetry → Logfire |
 
 ## 现在到哪一步
@@ -39,7 +39,8 @@
 - [x] 前端 `tsc` / `vite build` 通过，本地 5173 页面已截图验证
 - [x] 后端单元测试 11 项通过；`Dockerfile` / `nginx.conf` / `docker-compose.yml` 已写好
 - [x] Docker Compose 已在本机启动并验证 `http://localhost`（nginx / backend / postgres 走内网 `pydantic-ai`）
-- [ ] 用真实任务跑一遍 T1–T5 验收（见 [roadmap.md](roadmap.md) 阶段 1 验收标准）
+- [x] 用真实任务跑一遍 T1–T5 验收（5/5 通过，见 [acceptance-tasks.md](acceptance-tasks.md)）；审批、步数上限、预算上限场景均通过
+- [ ] 阶段 2：登录与多用户、每会话 Docker 沙箱、权限细化、按用户配额与审计（见 [roadmap.md](roadmap.md)）
 
 ## 文档地图（按这个顺序读）
 

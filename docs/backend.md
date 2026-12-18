@@ -86,12 +86,14 @@ backend/
 │   │   └── session.py            # engine + SessionLocal
 │   ├── agents/
 │   │   ├── instructions.py       # 系统指令（design.md B1）
-│   │   ├── factory.py            # build_model / build_agent
+│   │   ├── factory.py            # build_model / build_spend_limits / build_agent
+│   │   ├── budget_wrap_up.py     # BudgetWrapUp（按当日剩余预算软预测触发 WrapUpAtLimits 收尾）
 │   │   └── registry.py           # AgentRegistry（按会话缓存，有上限）
 │   ├── storage/
 │   │   └── local.py              # LocalStorage（阶段 2 换沙箱/对象存储）
 │   ├── harness/
-│   │   └── store.py              # HarnessConversationHistory（包装 PostgresConversationStore）
+│   │   ├── store.py              # HarnessConversationHistory（包装 PostgresConversationStore）
+│   │   └── budget.py             # DailyBudget（读 SpendLimits.status() 算当日剩余预算）
 │   ├── locks.py                  # ConversationLocks（进程内；阶段 3 换 DB 锁）
 │   └── utils/                    # 纯函数，不碰 IO / DB
 │       ├── naming.py             # 文件名清洗、去重命名
@@ -107,7 +109,7 @@ backend/
 
 ```
 浏览器 POST /api/conversations/{id}/chat
-  → api/chat.py：认证（阶段 1 固定 local 用户）→ chat_service.begin() 校验会话归属、加锁、建 run
+  → api/chat.py：认证（阶段 1 固定 local 用户）→ chat_service.begin() 校验会话归属、加锁、查剩余预算（不足抛 429）、建 run
   → VercelAIAdapter.dispatch_request(...)：加载会话历史、运行 Agent、转成 SSE
       → Agent（Coder + 能力）在 workspace 里调工具
       → on_complete 回调：写 runs 表（tokens/成本/耗时）→ 扫描 outputs/ 登记 files 表
@@ -118,14 +120,18 @@ backend/
 
 ```python
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from fastapi import FastAPI
 import asyncpg
 from pydantic_ai_harness.conversation_store import PostgresConversationStore
+from pydantic_ai_harness.spend_limits import PostgresSpendStore
 
+from app.agents.factory import build_spend_limits
 from app.agents.registry import AgentRegistry
 from app.api.api import api_router
 from app.core.config import settings
 from app.db.session import SessionLocal, engine
+from app.harness.budget import DailyBudget
 from app.harness.store import HarnessConversationHistory
 from app.locks import ConversationLocks
 from app.services.run_service import RunService
@@ -135,11 +141,16 @@ from app.storage.local import LocalStorage
 async def lifespan(app: FastAPI):
     pool = await asyncpg.create_pool(settings.database_dsn)          # 给 Harness 会话存储用
     conversation_store = PostgresConversationStore(pool=pool)
+    spend_store = PostgresSpendStore(pool)
     storage = LocalStorage(settings.workspace_root)
+    spend_limits = build_spend_limits(spend_store)
+    budget = DailyBudget(spend_limits, Decimal(str(settings.daily_budget_usd)))
     app.state.storage = storage
     app.state.history = HarnessConversationHistory(conversation_store)
     app.state.locks = ConversationLocks()
-    app.state.agents = AgentRegistry(storage, spend_store)
+    app.state.spend_limits = spend_limits
+    app.state.budget = budget
+    app.state.agents = AgentRegistry(storage, budget)
     app.state.run_service = RunService(SessionLocal, storage)        # 流式收尾自己开 session
     yield
     await pool.close()
@@ -194,9 +205,11 @@ async def chat(
 |---|---|---|
 | `DEEPSEEK_API_KEY` | `sk-...` | 模型 key，只留在后端 |
 | `DATABASE_URL` | `postgresql+asyncpg://app:app@postgres:5432/workbench` | 数据库连接（Harness 的 asyncpg DSN 由它去掉 `+asyncpg` 得到） |
-| `DEFAULT_MODEL` | `deepseek:deepseek-chat` | 默认模型 |
+| `DEFAULT_MODEL` | `deepseek:deepseek-v4-pro` | 默认模型 |
 | `REQUEST_LIMIT` | `200` | 单次运行最多请求模型的次数（别用默认 50） |
 | `DAILY_BUDGET_USD` | `2.0` | 每用户每日预算 |
+| `MIN_RUN_BUDGET_USD` | `0.01` | 当日剩余预算低于此值时不建新 run，直接返回 429 `budget_exhausted` |
+| `BUDGET_RESERVE_USD` | `0.01` | 预算收尾预留：预计花费超过「剩余预算 - 预留」时让模型总结收尾 |
 | `WORKSPACE_ROOT` | `/data/workspaces` | 阶段 1 本地工作区根目录 |
 | `MAX_UPLOAD_MB` | `20` | 上传大小上限 |
 
@@ -283,7 +296,7 @@ CREATE TABLE conversations (
     user_id       uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     project_id    uuid,                                         -- 预留：阶段 4 项目制
     title         text NOT NULL DEFAULT '新会话',
-    model         text NOT NULL,                                -- 如 deepseek:deepseek-chat
+    model         text NOT NULL,                                -- 如 deepseek:deepseek-v4-pro
     agent_kind    text NOT NULL DEFAULT 'general' CHECK (agent_kind IN ('general')),
     workspace_ref text,                                         -- 阶段 1：本地目录名；阶段 2：沙箱引用
     status        text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
@@ -386,7 +399,7 @@ erDiagram
 - **一轮结束（`on_complete`）**：`result.usage()` 写进 `runs`；扫描 workspace 的 `outputs/` 与 `files` 对账（新增/更新/删除）；更新 `conversations.last_run_at`。
 - **标题**：阶段 1 用 `conversations.title`（默认"新会话"，发首条消息后取前 20 字）；之后可用适配器 `infer_name` 自动起标题再回写。
 - **删除会话**：删 `conversations`（级联 runs / files / approvals）→ 调 `store.delete` 删 Harness 表 → 删 workspace 目录（阶段 2 是删沙箱）。
-- **预算**：`SpendLimits` 用 `PostgresSpendStore`（自己建表）；`runs.cost_usd` 只用于展示和统计，不参与扣减。
+- **预算**：`SpendLimits` 用 `PostgresSpendStore`（自己建表 `spend_counters` / `spend_dedup`）做每日硬闸门；`runs.cost_usd` 只用于展示和统计，不参与扣减。`DailyBudget` 从 `SpendLimits.status()` 读当日剩余额度：`ChatService.begin()` 在剩余 < `MIN_RUN_BUDGET_USD` 时抛 `BudgetExhausted`（429）；`BudgetWrapUp` 在 run 内做软预测触发 `WrapUpAtLimits` 体面收尾（不用 `UsageLimits.cost_limit`，原因见 design.md §8）。
 
 ### 9.8 SQLAlchemy 模型示例（conversations）
 
@@ -605,7 +618,7 @@ postgres 健康检查通过 → backend 启动脚本先 `alembic upgrade head` �
 
 1. `backend/` 骨架 + `config.py` + `db.py`（asyncpg 池、SQLAlchemy engine、会话依赖）。
 2. `models.py` + 第一版 Alembic 迁移（建 users / conversations / runs / files，插入 local 用户）。
-3. `agents/instructions.py` + `services/agent_service.py`（DeepSeek + Coder + WebSearch + WebFetch + Permissions + SpendLimits）。
+3. `agents/instructions.py` + `agents/factory.py`（DeepSeek + `Coder` + WebSearch/WebFetch（本地）+ Permissions + `ReportToolErrors` + `SpendLimits` + `BudgetWrapUp`）+ `agents/budget_wrap_up.py` + `harness/budget.py`。
 4. `api/conversations.py`、`api/chat.py`（接 `VercelAIAdapter`，先跑通流式文字）。
 5. `api/files.py`（上传到 `inputs/`；列出/下载 `outputs/`，含 zip 打包）+ `run_service.py` 落库。
 6. `docker-compose.yml` + nginx 配置 + 前端镜像（postgres + backend + nginx）。

@@ -19,7 +19,7 @@
 | D10 | 交付物约定 | Agent 把最终产物写到工作区 `outputs/` 目录，系统自动收集展示 |
 | D11 | 登录 | 阶段 1 单用户（固定 `user_id="local"`）；阶段 2 用邮箱 + 密码 |
 | D12 | 工作区粒度 | 阶段 1 先"一会话一工作区"，数据模型预留 `project_id`；阶段 4 再做项目制 |
-| D13 | 默认模型 | `deepseek:deepseek-chat`（`DEEPSEEK_API_KEY`）；配置预留"默认 + 1 个回退"，有别的 key 再加 |
+| D13 | 默认模型 | `deepseek:deepseek-v4-pro`（`DEEPSEEK_API_KEY`）；配置预留"默认 + 1 个回退"，有别的 key 再加 |
 | D14 | 长任务 | 阶段 1 只把 run 状态落库；阶段 3 做后台运行 + 取消 + 断线重连 + 检查点 |
 | D15 | 沙箱联网 | 阶段 2 起默认禁网；装包/查资料走白名单（PyPI 等）或服务端代理 |
 | D16 | 记忆 | 阶段 2 之后再做；先会话内，跨会话记忆更晚 |
@@ -50,7 +50,7 @@
 | B4 | 预装库：`uv add` 进 backend 依赖——pandas、matplotlib、openpyxl、python-docx、pypdf、beautifulsoup4、requests；阶段 2 沙箱镜像同样装 + `fonts-noto-cjk` |
 | B5 | 子 Agent 展示：阶段 1 只显示可折叠的"委派子任务"卡片，不展开内部 |
 | B6 | 需要用户补充信息：阶段 1 在回复里提问并结束本轮；AskUser 选择题卡片阶段 3 再做 |
-| B7 | 产物收集：递归 `outputs/`、忽略隐藏文件、单文件 ≤100MB、同名覆盖、不做历史版本 |
+| B7 | 产物收集：递归 `outputs/`、忽略隐藏文件、`__pycache__` 与 `.pyc/.pyo`、单文件 ≤100MB、同名覆盖、不做历史版本 |
 | B8 | 上下文提示：沿用 Coder 默认压缩；前端显示占用，>80% 提示开新会话 |
 
 ## 四、C 后端与数据
@@ -115,3 +115,9 @@
 - 2026-12-18 去掉 `vite.config.ts` 的 `server.proxy`：接口统一走同源 `/api/...`，由 `deploy/nginx/nginx.conf` 反代到 Docker 内网 `backend:8000`；vite 配置只保留构建相关（插件 + `@` 别名）。
 - 2026-12-18 部署拆分为独立 frontend 容器（E1/E3 更新）：入口 nginx 改用官方 `nginx:1.31.11-alpine` 只做反代（`/` → `frontend:80`、`/api/` → `backend:8000`），frontend 容器由 `frontend/Dockerfile` 构建、只托管静态文件；配置拆成 `deploy/nginx/gateway/nginx.conf` 与 `deploy/nginx/frontend/nginx.conf`，分别整目录只读挂载。
 - 2026-12-18 改回三容器（E1/E3 恢复）：纯前端 SPA + 单后端 + 单域名，独立 frontend 容器只多一跳转发和一份配置，收益不大；nginx 容器继续由 `frontend/Dockerfile` 构建，一份 `deploy/nginx/nginx.conf` 同时托管 `dist/` 并反代 `/api/`。保留 `resolver 127.0.0.11` + 变量 `proxy_pass` 的动态解析写法，backend 容器重建换 IP 后不必重启 nginx。
+- 2026-12-18 阶段 1 验收完成：T1–T5 端到端 5/5 通过，审批（拒绝不执行/批准执行）、步数上限与预算上限体面收尾均通过（记录见 `docs/acceptance-tasks.md`）。为此补充：
+  - 预算收尾不用 `UsageLimits.cost_limit`（core 会在最终答复后按实际花费抛 `UsageLimitExceeded`，丢掉答复），改为 `BudgetWrapUp`（继承 `WrapUpAtLimits`，按剩余预算 - `BUDGET_RESERVE_USD` 软预测收尾）；新增 `DailyBudget` 与 `MIN_RUN_BUDGET_USD`（剩余不足时新消息 429 `budget_exhausted`），`SpendLimits` 仍是每日硬闸门。
+  - 启用 `ReportToolErrors()`：工具异常（如联网搜索超时）变成失败结果交还模型换方案，不中断整轮 run。
+  - 产物扫描忽略 `__pycache__` 与 `.pyc/.pyo`（B7 同步）。
+  - 前端对话请求改用 `chatFetch`：把后端非 2xx 的 `{"code","message"}` 解析成 `Error(message)`，避免页面直接显示 JSON 原文。
+  - 默认模型同步为实际配置 `deepseek:deepseek-v4-pro`（D13）。

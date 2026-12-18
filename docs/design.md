@@ -30,9 +30,10 @@
 | 能力（Capability） | 作用 | 阶段 |
 |---|---|---|
 | `Coder()` | 文件读写/编辑/搜索、shell、仓库约定、Skills、子 Agent、上下文压缩、循环检测、参数修复、限额收尾 | 1 |
-| `WebSearch()` / `WebFetch()` | 联网搜索与读网页 | 1 |
+| `WebSearch(local=True)` / `WebFetch(local=True)` | 联网搜索与读网页（阶段 1 走本地 duckduckgo / 直接抓取） | 1 |
 | `Permissions(mode="auto")` | 危险命令弹审批，其余放行 | 1 |
-| `SpendLimits`（Postgres 存储） | 每用户每日预算上限 | 1（单用户）/ 2（按用户） |
+| `ReportToolErrors()` | 工具异常变成失败的 tool result 交还模型换方案，不中断整轮 run | 1 |
+| `SpendLimits`（Postgres 存储） | 每用户每日预算硬闸门 | 1（单用户）/ 2（按用户） |
 | 自定义 instructions + `outputs/` 约定 | 人设、语言、交付物规范 | 1 |
 | `Guardrails` + `PromptInjectionDefender` | 输入/工具/输出护栏，防间接提示注入 | 2 |
 | `Memory` | 跨会话记住用户偏好/项目背景 | 2 之后 |
@@ -48,15 +49,17 @@
 
 ```python
 Agent(
-    model,  # 配置读取，默认 deepseek:deepseek-chat
+    model,  # 配置读取，默认 deepseek:deepseek-v4-pro
     capabilities=[
-        LocalWorkspace(workspace_root),
-        Coder(),
-        WebSearch(),
-        WebFetch(),
+        LocalWorkspace(workspace),
+        Coder(wrap_up_at_limits=BudgetWrapUp(budget=budget, reserve_usd=...)),
+        WebSearch(local=True),
+        WebFetch(local=True),
         Permissions(mode="auto"),
-        SpendLimits(...),
+        ReportToolErrors(),
+        budget.spend_limits,
     ],
+    output_type=[str, DeferredToolRequests],  # 审批请求需要
     instructions=SYSTEM_INSTRUCTIONS,
 )
 ```
@@ -71,7 +74,7 @@ Agent(
 | B4 | Python 环境（阶段 1） | 用 `uv add` 预装进 backend 依赖：pandas、matplotlib、openpyxl、python-docx、pypdf、beautifulsoup4、requests；Agent 的 shell 直接用项目 `.venv` 里的 python。阶段 2 沙箱镜像同样装，外加中文字体 `fonts-noto-cjk`（否则 matplotlib 画中文是方块） |
 | B5 | 子 Agent 展示 | 阶段 1 只显示一个可折叠的"委派子任务"卡片，不展开内部步骤 |
 | B6 | Agent 需要用户补充信息 | 阶段 1 就在回复里提问并结束本轮，等用户回答；阶段 3 再做 AskUser 选择题卡片 |
-| B7 | 产物收集规则 | 递归扫描 `outputs/`，忽略隐藏文件；单文件 ≤100MB；同名覆盖（更新 files 表）；不做历史版本 |
+| B7 | 产物收集规则 | 递归扫描 `outputs/`，忽略隐藏文件、`__pycache__` 目录与 `.pyc/.pyo`；单文件 ≤100MB；同名覆盖（更新 files 表）；不做历史版本 |
 | B8 | 上下文提示 | 沿用 `Coder` 默认压缩；前端显示上下文占用，超过 80% 提示"建议开新会话" |
 
 **系统指令初稿（B1）**：
@@ -124,10 +127,10 @@ Agent 说"完成了"不等于真完成。硬约定：
   1. 单次运行：`UsageLimits(request_limit=200, tool_calls_limit=...)`（不传时默认 50 是整个会话累计的请求数，必须显式传）。
   2. 单用户周期预算：`SpendLimits(budgets=[Budget(usd=Decimal("2.0"), window="day")], store=PostgresSpendStore(...))`。
   3. 平台总预算：管理员看板 + 告警（阶段 4）。
-- **超限体面收尾**：`Coder` 自带 `WrapUpAtLimits`——最后一次请求让模型总结已完成和未完成，而不是直接抛错。前端说明"因预算停止"，并给"继续（会加预算）"或"到此为止"。
+- **超限体面收尾**：`Coder` 自带 `WrapUpAtLimits`——最后一次请求让模型总结已完成和未完成，而不是直接抛错。预算维度用子类 `BudgetWrapUp`（`agents/budget_wrap_up.py`）：按「本次 run 已花 + 预估再跑两步 > 当日剩余预算 - `BUDGET_RESERVE_USD`（默认 $0.01）」软预测触发收尾。**不要用 `UsageLimits.cost_limit`**：core 会在最终答复之后拿实际 `usage.cost` 与 `cost_limit` 比较并抛 `UsageLimitExceeded`，推理模型的总结答复常比上一次工具调用贵，会把已经写好的答复丢掉、run 记 failed。`SpendLimits` 仍是每日硬闸门；新消息在 `ChatService.begin()` 先查剩余预算，低于 `MIN_RUN_BUDGET_USD`（默认 $0.01）直接返回 429 `budget_exhausted` 并说明剩余额度，不建 run。前端说明"因预算停止"，并给"继续（会加预算）"或"到此为止"。
 - **失败也花钱**：模型超时、工具报错、用户取消，已消耗 token 照算，runs 表要记。
 - **C6 成本记录**：`on_complete` 用 `result.usage()` 取 tokens，用 genai-prices 算美元写进 runs；算不出记 0 并打日志。
-- **模型策略**：默认 `deepseek:deepseek-chat`（`DEEPSEEK_API_KEY`）；配置预留"默认 + 1 个回退"（`ModelFallback`），有别的 key 再加；模型名是配置不是代码；阶段 4 再考虑贵模型规划、便宜模型执行（`ModelRouter`）。
+- **模型策略**：默认 `deepseek:deepseek-v4-pro`（`DEEPSEEK_API_KEY`）；配置预留"默认 + 1 个回退"（`ModelFallback`），有别的 key 再加；模型名是配置不是代码；阶段 4 再考虑贵模型规划、便宜模型执行（`ModelRouter`）。
 - **成本可见**：每次 run 记录 tokens、美元、耗时、步数；用户能在会话里看到"这次花了多少"。
 - **模型变更流程**：换模型、改提示词、加能力前，先跑一遍验收任务集（Pydantic Evals），有分数对比才上线。
 
@@ -136,10 +139,10 @@ Agent 说"完成了"不等于真完成。硬约定：
 | 情况 | 产品表现 | 兜底能力 |
 |---|---|---|
 | 模型超时/限流/余额不足 | 工具卡片标红 + 原因 + "重试"按钮 | `ModelFallback`、重试 |
-| 工具抛异常 | 卡片显示失败原因，Agent 继续尝试别的办法 | `ReportToolErrors` |
+| 工具抛异常 | 卡片显示失败原因，Agent 继续尝试别的办法 | `ReportToolErrors`（阶段 1 已启用） |
 | 模型反复调同一个工具 | 自动提醒换思路；多次无效则停止并告知 | `DetectLoops` |
 | 工具参数 JSON 写坏 | 静默修复后继续 | `RepairToolArguments` |
-| 达到步数/预算上限 | 体面收尾，列出已完成/未完成 | `WrapUpAtLimits` |
+| 达到步数/预算上限 | 体面收尾，列出已完成/未完成 | `WrapUpAtLimits` / `BudgetWrapUp`；预算不足时新消息 429 并说明 |
 | 沙箱挂了/超时 | 标记本轮失败，可"在新沙箱重试" | 阶段 3 检查点 |
 | 用户点停止/关页面 | 阶段 1：断开连接，本轮不保存；阶段 3：后台继续 + 可取消 | `CancellationToken`、后台运行 |
 
