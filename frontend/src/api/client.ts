@@ -26,6 +26,9 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {
       /* ignore */
     }
+    if (res.status === 401 && !url.startsWith('/api/auth/')) {
+      window.dispatchEvent(new Event('wb:unauthorized'))
+    }
     throw new ApiError(message, code, res.status)
   }
   if (res.status === 204) return undefined as T

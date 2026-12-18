@@ -36,8 +36,8 @@ class BudgetWrapUp(WrapUpAtLimits):
     async def for_run(self, ctx: RunContext[Any]) -> BudgetWrapUp:
         """每次 run 拿一份新副本，并记下开跑时的当日剩余预算。"""
         copy = replace(self)
-        if self.budget is not None:
-            copy._remaining = await self.budget.remaining_usd()
+        if self.budget is not None and ctx.deps is not None:
+            copy._remaining = await self.budget.remaining_usd(ctx.deps.user_id)
         return copy
 
     def _wrap_up_reason(self, ctx: RunContext[Any], messages: list[ModelMessage]):

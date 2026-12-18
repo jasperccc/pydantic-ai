@@ -30,7 +30,11 @@ class Settings(BaseSettings):
     max_total_upload_mb: int = 200
 
     log_level: str = "INFO"
-    local_user_id: str = "00000000-0000-0000-0000-000000000001"
+
+    # 登录会话 Cookie：阶段 2 上 HTTPS 后把 COOKIE_SECURE 设为 true
+    session_cookie_name: str = "wb_session"
+    session_ttl_days: int = 30
+    cookie_secure: bool = False
 
     @property
     def database_dsn(self) -> str:

@@ -54,24 +54,28 @@ backend/
 │   │   └── observability.py      # Logfire 初始化
 │   ├── api/                      # 接口层：只做 HTTP
 │   │   ├── api.py                # 聚合所有 router
+│   │   ├── auth.py               # POST /api/auth/register|login|logout、GET /api/auth/me（Cookie 会话）
 │   │   ├── chat.py               # POST /api/conversations/{id}/chat（SSE）
 │   │   ├── conversations.py      # 会话增删查 + messages
 │   │   ├── files.py              # 上传 inputs、列出/下载 outputs
 │   │   └── health.py             # /health、/config
 │   ├── dependencies/             # 依赖注入：db / 当前用户 / 各 service
 │   │   ├── database.py           # get_db（请求级 session）
-│   │   ├── auth.py               # current_user（阶段 1 固定本地用户）
-│   │   └── services.py           # get_conversation_service / get_file_service / get_chat_service
+│   │   ├── auth.py               # current_user（校验 Cookie 会话）
+│   │   └── services.py           # get_auth_service / get_conversation_service / get_file_service / get_chat_service
 │   ├── schemas/                  # HTTP 请求/响应模型
+│   │   ├── auth.py
 │   │   ├── conversation.py
 │   │   ├── file.py
 │   │   └── config.py
 │   ├── services/                 # 业务层：用例编排 + 事务边界（唯一 commit 的地方）
-│   │   ├── chat_service.py       # 会话锁、run 开始、流包装、结束/取消
+│   │   ├── auth_service.py       # 注册、登录、会话校验、退出（密码/会话 token 只存哈希）
+│   │   ├── chat_service.py       # 会话锁、预算预检、run 开始、流包装、结束/取消
 │   │   ├── conversation_service.py
 │   │   ├── file_service.py       # 上传配额、outputs 对账（reconcile_outputs）
 │   │   └── run_service.py        # run 状态机与落库（流式收尾用 SessionLocal 工厂）
 │   ├── repositories/             # 数据访问：构造拿 db，不 commit
+│   │   ├── auth_session_repository.py
 │   │   ├── user_repository.py
 │   │   ├── conversation_repository.py
 │   │   ├── run_repository.py     # 含 UsageTotals
@@ -79,6 +83,7 @@ backend/
 │   ├── models/                   # SQLAlchemy ORM 表
 │   │   ├── base.py
 │   │   ├── user.py
+│   │   ├── auth_session.py
 │   │   ├── conversation.py
 │   │   ├── run.py
 │   │   └── file.py
@@ -98,6 +103,8 @@ backend/
 │   └── utils/                    # 纯函数，不碰 IO / DB
 │       ├── naming.py             # 文件名清洗、去重命名
 │       ├── files.py              # 允许的后缀、MIME 判断、产物大小上限
+│       ├── passwords.py          # scrypt 密码哈希与校验
+│       ├── tokens.py             # 会话 token 生成与 SHA-256
 │       ├── pricing.py            # usage → 美元成本
 │       └── title.py              # 首条消息生成标题
 └── tests/                        # 纯函数 / service（假实现）/ 外部能力 / 分层约束测试
@@ -109,7 +116,7 @@ backend/
 
 ```
 浏览器 POST /api/conversations/{id}/chat
-  → api/chat.py：认证（阶段 1 固定 local 用户）→ chat_service.begin() 校验会话归属、加锁、查剩余预算（不足抛 429）、建 run
+  → api/chat.py：认证（Cookie 会话校验，未登录 401）→ chat_service.begin() 校验会话归属、加锁、查剩余预算（不足抛 429）、建 run
   → VercelAIAdapter.dispatch_request(...)：加载会话历史、运行 Agent、转成 SSE
       → Agent（Coder + 能力）在 workspace 里调工具
       → on_complete 回调：写 runs 表（tokens/成本/耗时）→ 扫描 outputs/ 登记 files 表
@@ -212,6 +219,8 @@ async def chat(
 | `BUDGET_RESERVE_USD` | `0.01` | 预算收尾预留：预计花费超过「剩余预算 - 预留」时让模型总结收尾 |
 | `WORKSPACE_ROOT` | `/data/workspaces` | 阶段 1 本地工作区根目录 |
 | `MAX_UPLOAD_MB` | `20` | 上传大小上限 |
+| `SESSION_TTL_DAYS` | `30` | 登录会话有效天数 |
+| `COOKIE_SECURE` | `false` | Cookie 是否只走 HTTPS（上线后设 `true`） |
 
 规则：`.env` 权限 600、进 `.gitignore`、不进镜像、不打印日志、代码里不出现 key（G2）。
 
@@ -348,6 +357,16 @@ CREATE INDEX idx_files_conversation ON files (conversation_id, kind, created_at)
 ### 9.4 阶段 2 加的表
 
 ```sql
+-- 登录会话（迁移 0002）：客户端拿随机 token（HttpOnly Cookie），库里只存 SHA-256
+CREATE TABLE auth_sessions (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash  text NOT NULL UNIQUE,
+    expires_at  timestamptz NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_auth_sessions_user ON auth_sessions (user_id);
+
 CREATE TABLE approvals (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,

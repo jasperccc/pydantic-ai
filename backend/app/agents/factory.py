@@ -29,10 +29,14 @@ def build_model():
 
 
 def build_spend_limits(spend_store) -> SpendLimits:
-    """每用户每日预算：跨 run 累计，花完后再发请求会被拒绝。整个进程共用一个实例。"""
+    """每用户每日预算：按 deps.user_id 分桶、跨 run 累计，花完后再发请求会被拒绝。整个进程共用一个实例。"""
     return SpendLimits(
         budgets=[
-            Budget(usd=Decimal(str(settings.daily_budget_usd)), window="day"),
+            Budget(
+                usd=Decimal(str(settings.daily_budget_usd)),
+                window="day",
+                scope=lambda ctx: ctx.deps.user_id,
+            ),
         ],
         store=spend_store,
     )

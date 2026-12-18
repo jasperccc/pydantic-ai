@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import type { Conversation } from '@/api/types'
+import type { Conversation, User } from '@/api/types'
 import { ApiError, errorMessage } from '@/api/client'
 import { useActiveConversation } from '@/hooks/useActiveConversation'
+import { useLogout } from '@/queries/useAuth'
 import { useConfig } from '@/queries/useConfig'
 import { useConversation } from '@/queries/useConversation'
 import { useConversationMessages } from '@/queries/useConversationMessages'
@@ -20,7 +21,7 @@ import { Spinner } from '@/components/ui/Spinner'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
 
-export function AppShell() {
+export function AppShell({ user }: { user: User }) {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [workspaceOpen, setWorkspaceOpen] = useState(true)
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
@@ -38,6 +39,7 @@ export function AppShell() {
   const { mutate: createConversation, isPending: creating } = useCreateConversation()
   const { mutate: deleteConversation } = useDeleteConversation()
   const { mutate: uploadFile, isPending: uploading } = useUploadFile()
+  const { mutate: logout, isPending: loggingOut } = useLogout()
 
   const booting = configQuery.isPending || conversationsQuery.isPending
   const bootError = configQuery.error ?? conversationsQuery.error
@@ -122,10 +124,18 @@ export function AppShell() {
           conversations={conversations}
           activeId={activeId}
           creating={creating}
+          user={user}
+          loggingOut={loggingOut}
           onSelect={setActiveId}
           onNew={handleNew}
           onDelete={setPendingDelete}
           onCollapse={() => setSidebarOpen(false)}
+          onLogout={() =>
+            logout(undefined, {
+              onSuccess: () => toast.success('已退出登录'),
+              onError: (e) => toast.error(errorMessage(e, '退出登录失败')),
+            })
+          }
         />
       )}
 

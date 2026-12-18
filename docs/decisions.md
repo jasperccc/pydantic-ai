@@ -17,7 +17,7 @@
 | D8 | 沙箱方案 | 开发用 `LocalWorkspace`；上线每会话一个 Docker 容器（备选 E2B/Modal 云沙箱） |
 | D9 | 审批与预算 | `Permissions(mode="auto")` 危险命令弹审批 + 关键工具 `requires_approval=True` + 每用户每日 `SpendLimits` |
 | D10 | 交付物约定 | Agent 把最终产物写到工作区 `outputs/` 目录，系统自动收集展示 |
-| D11 | 登录 | 阶段 1 单用户（固定 `user_id="local"`）；阶段 2 用邮箱 + 密码 |
+| D11 | 登录 | 阶段 1 单用户（固定 `user_id="local"`）；阶段 2 用邮箱 + 密码（已实现，见 C9） |
 | D12 | 工作区粒度 | 阶段 1 先"一会话一工作区"，数据模型预留 `project_id`；阶段 4 再做项目制 |
 | D13 | 默认模型 | `deepseek:deepseek-v4-pro`（`DEEPSEEK_API_KEY`）；配置预留"默认 + 1 个回退"，有别的 key 再加 |
 | D14 | 长任务 | 阶段 1 只把 run 状态落库；阶段 3 做后台运行 + 取消 + 断线重连 + 检查点 |
@@ -65,6 +65,7 @@
 | C6 | 成本记录：`on_complete` 用 `result.usage()` + genai-prices 写 runs；算不出记 0 并打日志 |
 | C7 | 启动顺序：postgres 健康检查通过 → backend 先 `alembic upgrade head` 再起 uvicorn |
 | C8 | 后端目录：按层扁平命名 `api · core · schemas · services · repositories · models · db · dependencies · agents · storage · harness · locks.py · utils`；repository 不 commit、service 管事务、错误统一在 `core/exceptions.py`；不引入 Protocol 端口与 UnitOfWork；依赖方向由 `tests/test_architecture.py` 守护 |
+| C9 | 认证与会话：邮箱 + 密码（密码用标准库 scrypt 加盐哈希）；`auth_sessions` 表只存会话 token 的 SHA-256 哈希与过期时间（默认 30 天）；登录态用 HttpOnly + SameSite=Lax Cookie（`wb_session`，HTTPS 后开 `COOKIE_SECURE`）；所有会话/文件/聊天接口按 `current_user` 的 `user_id` 校验归属，越权统一返回 404 |
 
 ## 五、U 前端（原 D 组）
 
@@ -121,3 +122,8 @@
   - 产物扫描忽略 `__pycache__` 与 `.pyc/.pyo`（B7 同步）。
   - 前端对话请求改用 `chatFetch`：把后端非 2xx 的 `{"code","message"}` 解析成 `Error(message)`，避免页面直接显示 JSON 原文。
   - 默认模型同步为实际配置 `deepseek:deepseek-v4-pro`（D13）。
+- 2026-12-19 阶段 2 开始（登录与多用户隔离）：
+  - 认证按 D11/C9 落地：`/api/auth/register|login|logout|me`，`auth_sessions` 表（迁移 0002），`current_user` 从 Cookie 校验会话；密码 scrypt 哈希、会话 token 只存 SHA-256。
+  - `SpendLimits` 的每日预算改为按用户分桶（`Budget.scope=lambda ctx: ctx.deps.user_id`，`dispatch_request(deps=AgentDeps(user_id=...))`）；`DailyBudget.remaining_usd(user_id)` 与 `ChatService.begin`、`BudgetWrapUp` 同步按用户读取。
+  - 前端新增 `AuthPage`（登录/注册切换）、`useMe/useLogin/useRegister/useLogout`、401 自动回登录页、侧栏账号信息与退出登录。
+  - `scripts/acceptance.py` 适配登录（每次注册临时账号 + Cookie），新增 `--scenario isolation`（账号 B 看不到 A 的会话/文件，未登录 401）。

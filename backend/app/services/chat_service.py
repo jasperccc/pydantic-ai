@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
+from app.agents.deps import AgentDeps
 from app.agents.registry import AgentRegistry
 from app.core.exceptions import (
     AppError,
@@ -36,6 +37,7 @@ class RunSession:
     run_id: uuid.UUID
     agent: Agent
     conversation_store: Any
+    deps: AgentDeps
 
 
 class ChatService:
@@ -74,7 +76,7 @@ class ChatService:
         await self._locks.acquire(cid)  # 忙时抛 ConversationBusy
         run_id: uuid.UUID | None = None
         try:
-            remaining = await self._budget.remaining_usd()
+            remaining = await self._budget.remaining_usd(str(user_id))
             if remaining < self._min_run_budget:
                 raise BudgetExhausted(float(self._budget.budget_usd), float(remaining))
             run_id = await self._runs.start(
@@ -96,6 +98,7 @@ class ChatService:
             run_id=run_id,
             agent=agent,
             conversation_store=self._history.raw_store,
+            deps=AgentDeps(user_id=str(user_id)),
         )
 
     async def complete(self, run: RunSession, result) -> None:

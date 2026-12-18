@@ -1,3 +1,11 @@
+export interface User {
+  id: string
+  email: string | null
+  display_name: string
+  role: string
+  created_at: string
+}
+
 export interface UsageSummary {
   runs: number
   input_tokens: number

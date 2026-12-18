@@ -1,6 +1,7 @@
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.usage import RequestUsage
 
@@ -45,3 +46,21 @@ def test_ignores_responses_from_other_runs():
     capability._remaining = Decimal("0.012")
     messages = [_response("0.5", run_id="old-run")]
     assert capability._budget_reached(_ctx("0"), messages) is False
+
+
+@pytest.mark.asyncio
+async def test_for_run_reads_remaining_for_current_user():
+    class FakeBudget:
+        def __init__(self):
+            self.seen = []
+
+        async def remaining_usd(self, user_id):
+            self.seen.append(user_id)
+            return Decimal("0.5")
+
+    budget = FakeBudget()
+    capability = BudgetWrapUp(budget=budget)
+    ctx = SimpleNamespace(deps=SimpleNamespace(user_id="user-42"))
+    copy = await capability.for_run(ctx)
+    assert copy._remaining == Decimal("0.5")
+    assert budget.seen == ["user-42"]

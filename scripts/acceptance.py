@@ -55,6 +55,20 @@ class Client:
     def __init__(self, base_url: str, timeout: float = 900.0) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.cookie: str | None = None
+
+    def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        headers = dict(extra or {})
+        if self.cookie:
+            headers["Cookie"] = self.cookie
+        return headers
+
+    def _save_cookie(self, headers) -> None:
+        for value in headers.get_all("Set-Cookie") or []:
+            pair = value.split(";", 1)[0]
+            if "=" in pair:
+                self.cookie = pair
+                return
 
     def _request(
         self,
@@ -66,7 +80,7 @@ class Client:
         timeout: float | None = None,
     ) -> tuple[int, bytes]:
         req = urllib.request.Request(
-            self.base_url + path, data=body, method=method, headers=headers or {}
+            self.base_url + path, data=body, method=method, headers=self._headers(headers)
         )
         try:
             with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
@@ -75,6 +89,30 @@ class Client:
             raise HttpError(exc.code, exc.read().decode("utf-8", "replace")) from None
         except urllib.error.URLError as exc:
             raise RuntimeError(f"无法连接 {self.base_url}：{exc.reason}") from None
+
+    def register(self, email: str, password: str, display_name: str | None = None) -> dict:
+        body = json.dumps(
+            {"email": email, "password": password, "display_name": display_name},
+            ensure_ascii=False,
+        ).encode()
+        req = urllib.request.Request(
+            self.base_url + "/api/auth/register",
+            data=body,
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                self._save_cookie(resp.headers)
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            raise HttpError(exc.code, exc.read().decode("utf-8", "replace")) from None
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"无法连接 {self.base_url}：{exc.reason}") from None
+
+    def logout(self) -> None:
+        self._request("POST", "/api/auth/logout")
+        self.cookie = None
 
     def get_json(self, path: str) -> Any:
         _, data = self._request("GET", path)
@@ -141,7 +179,9 @@ class Client:
             self.base_url + f"/api/conversations/{cid}/chat",
             data=body,
             method="POST",
-            headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
+            headers=self._headers(
+                {"Content-Type": "application/json", "Accept": "text/event-stream"}
+            ),
         )
         events: list[dict] = []
         try:
@@ -930,6 +970,70 @@ def scenario_limits(client: Client, args: argparse.Namespace) -> bool:
 
 
 # --------------------------------------------------------------------------- #
+# 场景：多用户隔离（不调用模型，不产生费用）
+# --------------------------------------------------------------------------- #
+
+
+def _expect_status(fn: Callable[[], Any], expected: int) -> tuple[bool, str]:
+    try:
+        fn()
+        return False, "请求成功（预期失败）"
+    except HttpError as exc:
+        return exc.status == expected, f"HTTP {exc.status}"
+
+
+def scenario_isolation(client: Client, args: argparse.Namespace) -> bool:
+    print("\n######## 场景 · 多用户隔离 ########")
+    checks: list[Check] = []
+
+    conv_a = client.create_conversation()
+    cid_a = conv_a["id"]
+    uploaded = client.upload(cid_a, FIXTURES / "sales.csv")
+    file_a = uploaded["id"]
+    print(f"  用户 A 会话 {cid_a}，上传文件 {uploaded['path']}")
+
+    other = Client(client.base_url, timeout=client.timeout)
+    email_b = f"accept-b-{uuid.uuid4().hex[:8]}@example.test"
+    other.register(email_b, uuid.uuid4().hex, "验收用户B")
+
+    list_b = other.get_json("/api/conversations")
+    checks.append(
+        Check(
+            "用户 B 的会话列表看不到 A 的会话",
+            all(c["id"] != cid_a for c in list_b),
+            f"B 有 {len(list_b)} 个会话",
+        )
+    )
+    ok, detail = _expect_status(lambda: other.conversation(cid_a), 404)
+    checks.append(Check("用户 B 读取 A 的会话详情返回 404", ok, detail))
+    ok, detail = _expect_status(lambda: other.messages(cid_a), 404)
+    checks.append(Check("用户 B 读取 A 的会话历史返回 404", ok, detail))
+    ok, detail = _expect_status(lambda: other.files(cid_a), 404)
+    checks.append(Check("用户 B 列出 A 的文件返回 404", ok, detail))
+    ok, detail = _expect_status(lambda: other.download(file_a), 404)
+    checks.append(Check("用户 B 下载 A 的文件返回 404", ok, detail))
+    ok, detail = _expect_status(
+        lambda: other._request(
+            "POST",
+            f"/api/conversations/{cid_a}/chat",
+            body=b"{}",
+            headers={"Content-Type": "application/json"},
+        ),
+        404,
+    )
+    checks.append(Check("用户 B 向 A 的会话发消息返回 404", ok, detail))
+
+    anonymous = Client(client.base_url, timeout=client.timeout)
+    ok, detail = _expect_status(lambda: anonymous.get_json("/api/conversations"), 401)
+    checks.append(Check("未登录访问会话列表返回 401", ok, detail))
+
+    client.logout()
+    ok, detail = _expect_status(lambda: client.get_json("/api/conversations"), 401)
+    checks.append(Check("退出登录后旧 Cookie 再访问返回 401", ok, detail))
+    return report("多用户隔离场景", checks)
+
+
+# --------------------------------------------------------------------------- #
 # 入口
 # --------------------------------------------------------------------------- #
 
@@ -942,6 +1046,7 @@ def print_list() -> None:
     print("\n可用场景：")
     print("  approval  危险命令审批：拒绝后不执行、批准后执行")
     print("  limits    步数/预算上限体面收尾（需指向一个限额调低的后端，如 --base-url http://127.0.0.1:18000）")
+    print("  isolation 多用户隔离：账号 B 看不到账号 A 的会话/文件，未登录 401（不调用模型）")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -954,7 +1059,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--scenario",
         action="append",
-        choices=["approval", "limits"],
+        choices=["approval", "limits", "isolation"],
         help="要跑的场景，可重复",
     )
     parser.add_argument("--approve", action="store_true", help="审批请求自动批准")
@@ -988,6 +1093,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"服务不可用：{exc}")
         return 2
 
+    # 每次验收注册一个临时账号（密码随机），避免不同次验收共用预算和会话
+    email = f"accept-{datetime.now():%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}@example.test"
+    try:
+        user = client.register(email, uuid.uuid4().hex, "验收用户")
+    except Exception as exc:  # noqa: BLE001
+        print(f"注册验收账号失败：{exc}")
+        return 2
+    print(f"验收账号：{email}（{user['id']}）")
+
     for key in task_keys:
         ok, _ = run_task(client, TASKS[key], args)
         results[key] = ok
@@ -995,6 +1109,8 @@ def main(argv: list[str] | None = None) -> int:
         results["approval"] = scenario_approval(client, args)
     if "limits" in scenarios:
         results["limits"] = scenario_limits(client, args)
+    if "isolation" in scenarios:
+        results["isolation"] = scenario_isolation(client, args)
 
     print("\n========== 汇总 ==========")
     for name, ok in results.items():

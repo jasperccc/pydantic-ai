@@ -4,7 +4,7 @@
 |---|---|---|
 | 0 · 准备 | 定稿决策、验证关键技术点、定验收任务 | 已完成 |
 | 1 · 最小闭环 | 单用户本地：一个会话完成一件真任务并交付产物 | 已完成（验收通过） |
-| 2 · 隔离与多用户 | 每会话 Docker 沙箱、登录、配额与审计 | 待开始 |
+| 2 · 隔离与多用户 | 每会话 Docker 沙箱、登录、配额与审计 | 进行中：登录与多用户隔离已完成 |
 | 3 · 长任务与可靠性 | 后台运行、取消、断线重连、检查点恢复 | 待开始 |
 | 4 · 质量与规模化 | 评测回归、模型策略、模板、MCP、用量看板 | 待开始 |
 
@@ -54,11 +54,12 @@
 
 **做什么**
 
-- 登录：邮箱 + 密码（D11）；会话、文件、产物所有接口校验归属；`conversation_scope = 用户 ID`。
-- 每会话 Docker 沙箱：`DockerContainer`（或 E2B/Modal）；镜像预装 Python、pandas、matplotlib、openpyxl、python-docx、pypdf、node、`rg`、`git`、`fonts-noto-cjk`；`workspace_ref` 存库、下一轮 `workspace=` 传回；闲置超时回收；磁盘/内存/CPU 限额。
+- [x] 登录：邮箱 + 密码（D11）；会话、文件、产物所有接口校验归属；`conversation_scope = 用户 ID`。
+- [x] 预算按用户：`SpendLimits` 的 `Budget.scope` 用 `deps.user_id` 分桶，`DailyBudget.remaining_usd(user_id)`。
+- [ ] 每会话 Docker 沙箱：`DockerContainer`（或 E2B/Modal）；镜像预装 Python、pandas、matplotlib、openpyxl、python-docx、pypdf、node、`rg`、`git`、`fonts-noto-cjk`；`workspace_ref` 存库、下一轮 `workspace=` 传回；闲置超时回收；磁盘/内存/CPU 限额。
 - 产物转存对象存储或持久卷；下载鉴权/短时效签名 URL；删除会话时一并清理。
 - 权限规则细化：只读命令自动放行；危险命令、装包、联网下载、`git push` 要审批；支持"本次会话内总是允许"；10 分钟无响应自动拒绝。
-- 预算与配额：`SpendLimits` 用 `PostgresSpendStore` 按用户每日限额；每用户并发会话/运行上限。
+- [ ] 预算与配额：`SpendLimits` 用 `PostgresSpendStore` 按用户每日限额（已按用户分桶）；每用户并发会话/运行上限。
 - 安全加固：`Guardrails` + `PromptInjectionDefender`；沙箱默认禁网（D15）；上传文件大小/类型限制。
 - 体验补齐：暗色主题开关（A7）、"重新生成"（A3）、多模型选择（A4）。
 - 审计：`audit_logs` 表（谁何时批准了什么、删除了什么、花了多少）。
@@ -68,7 +69,7 @@
 
 **验收标准**
 
-- [ ] 两个账号互相看不到对方的会话、文件、产物（接口层面验证，不只是界面隐藏）。
+- [x] 两个账号互相看不到对方的会话、文件、产物（接口层面验证，不只是界面隐藏）。
 - [ ] A 的 Agent 无法读取 B 的沙箱或宿主机敏感文件。
 - [ ] 闲置沙箱自动回收；再次进入会话能恢复或明确提示已重置。
 - [ ] 用户日预算用完后再发消息被拒绝并说明；已运行的 run 体面收尾。

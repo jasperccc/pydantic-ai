@@ -1,4 +1,5 @@
 export const queryKeys = {
+  me: ['me'] as const,
   config: ['config'] as const,
   conversations: ['conversations'] as const,
   conversation: (id: string) => ['conversation', id] as const,

@@ -28,6 +28,7 @@ async def chat(
         response = await VercelAIAdapter.dispatch_request(
             request,
             agent=session.agent,
+            deps=session.deps,
             sdk_version=6,
             conversation_store=session.conversation_store,
             conversation_scope=str(user.id),

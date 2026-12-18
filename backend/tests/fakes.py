@@ -30,6 +30,51 @@ class FakeUserRepo:
     async def get(self, user_id):
         return self.users.get(user_id)
 
+    async def get_by_email(self, email):
+        for user in self.users.values():
+            if user.email == email:
+                return user
+        return None
+
+    def create(self, *, id, email, password_hash, display_name):
+        from datetime import UTC, datetime
+
+        user = SimpleNamespace(
+            id=id,
+            email=email,
+            password_hash=password_hash,
+            display_name=display_name,
+            role="user",
+            is_active=True,
+            created_at=datetime.now(UTC),
+        )
+        self.users[id] = user
+        return user
+
+
+class FakeAuthSessionRepo:
+    def __init__(self):
+        self.items = {}
+
+    def create(self, *, id, user_id, token_hash, expires_at):
+        from datetime import UTC, datetime
+
+        auth_session = SimpleNamespace(
+            id=id,
+            user_id=user_id,
+            token_hash=token_hash,
+            expires_at=expires_at,
+            created_at=datetime.now(UTC),
+        )
+        self.items[token_hash] = auth_session
+        return auth_session
+
+    async def get_by_token_hash(self, token_hash):
+        return self.items.get(token_hash)
+
+    async def delete(self, auth_session):
+        self.items.pop(auth_session.token_hash, None)
+
 
 class FakeConversationRepo:
     def __init__(self):

@@ -9,9 +9,12 @@ from app.dependencies.database import get_db
 from app.harness.budget import DailyBudget
 from app.harness.store import HarnessConversationHistory
 from app.locks import ConversationLocks
+from app.repositories.auth_session_repository import AuthSessionRepository
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.file_repository import FileRepository
 from app.repositories.run_repository import RunRepository
+from app.repositories.user_repository import UserRepository
+from app.services.auth_service import AuthService
 from app.services.chat_service import ChatService
 from app.services.conversation_service import ConversationService
 from app.services.file_service import FileService
@@ -41,6 +44,15 @@ def get_run_service(request: Request) -> RunService:
 
 def get_budget(request: Request) -> DailyBudget:
     return request.app.state.budget
+
+
+def get_auth_service(db: AsyncSession = Depends(get_db)) -> AuthService:
+    return AuthService(
+        db,
+        users=UserRepository(db),
+        sessions=AuthSessionRepository(db),
+        session_ttl_days=settings.session_ttl_days,
+    )
 
 
 def get_conversation_service(

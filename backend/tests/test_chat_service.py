@@ -23,7 +23,7 @@ class FakeBudget:
         self.remaining = remaining
         self.budget_usd = budget
 
-    async def remaining_usd(self) -> Decimal:
+    async def remaining_usd(self, user_id) -> Decimal:
         return self.remaining
 
 

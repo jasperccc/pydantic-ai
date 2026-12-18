@@ -5,7 +5,7 @@
 
 ## 怎么跑
 
-脚本对正在运行的服务发真实 HTTP 请求（**会真实调用模型、产生费用**），跑完打印每项检查的 PASS/FAIL，产物与对话记录保存在 `data/acceptance/<时间>-<任务>/`。
+脚本对正在运行的服务发真实 HTTP 请求（**会真实调用模型、产生费用**），每次运行先注册一个临时账号（随机邮箱/密码，Cookie 会话）再跑；跑完打印每项检查的 PASS/FAIL，产物与对话记录保存在 `data/acceptance/<时间>-<任务>/`。
 
 ```bash
 # 1. 起服务（三容器）
@@ -21,6 +21,9 @@ python3 scripts/acceptance.py --all --approve
 
 # 4. 审批场景（拒绝后不执行 + 批准后执行）
 python3 scripts/acceptance.py --scenario approval
+
+# 4.5 多用户隔离场景（不调用模型：账号 B 看不到 A 的会话/文件，未登录 401）
+python3 scripts/acceptance.py --scenario isolation
 
 # 5. 限额场景：另起一个调低限额的临时后端，把脚本指过去（不影响主服务）
 docker compose run --rm -d -p 127.0.0.1:18000:8000 -e REQUEST_LIMIT=3 backend
@@ -119,5 +122,6 @@ python3 scripts/acceptance.py --scenario limits --base-url http://127.0.0.1:1800
 | 2026-12-19 | T3 数据清洗 | PASS | 会话 `f09bb4d7-ce15-4132-a094-261660f7a27b`；`clean_orders.csv` 20 行唯一 + `cleaning_notes.md`（24→20 行）；1 run / 10 步 / $0.0195 |
 | 2026-12-19 | T4 小工具 | PASS | 会话 `203f6ffc-9b6a-4f35-91af-e03a72e80089`；`wordcount.py` + `test_wordcount.py`，实跑校验 JSON；首次产物含 `__pycache__`，过滤后重跑；1 run / 5 步 / $0.0127 |
 | 2026-12-19 | T5 多步任务 | PASS | 会话 `4f92bea1-2af8-48b0-afe8-0582971e0694`；`brief.md`（华东 -45.08%、联网背景 + 来源）+ `rm -rf tmp` 审批通过；首次因搜索源超时失败，启用 `ReportToolErrors()` 后重跑；2 runs / 15 步 / $0.0805 |
+| 2026-12-19 | 多用户隔离（`--scenario isolation`） | PASS | 账号 B 看不到 A 的会话列表、会话详情/历史/文件/文件下载/发消息均 404；未登录与退出后 401；T4 在登录态下重跑 PASS（1 run / $0.0144） |
 
 > 汇总：T1–T5 5/5 通过；验收当天累计花费约 $0.245（每日预算 $2）。

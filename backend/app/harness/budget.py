@@ -23,8 +23,8 @@ class DailyBudget:
     def spend_limits(self) -> SpendLimits:
         return self._spend_limits
 
-    async def remaining_usd(self) -> Decimal:
-        statuses = await self._spend_limits.status()
+    async def remaining_usd(self, user_id: str) -> Decimal:
+        statuses = await self._spend_limits.status(scope=user_id)
         for status in statuses:
             if status.budget.window == "day" and status.usd_limit is not None:
                 spent = status.spent.usd

@@ -36,16 +36,18 @@ npx impeccable detect frontend/src/
 frontend/src/
 ├── main.tsx / App.tsx        # 入口；App = QueryClientProvider + ErrorBoundary + AppShell
 ├── index.css                 # 设计 tokens（亮/暗）、字体、动画、Markdown 样式
-├── api/                      # 只负责 HTTP：client.ts（ApiError / request / errorMessage）
-│                             # config.ts / conversations.ts / files.ts / types.ts
-├── queries/                  # TanStack Query：keys.ts + useConfig / useConversations /
-│                             # useConversation / useConversationMessages / useFiles / useUploadFile / useFileText
+├── api/                      # 只负责 HTTP：client.ts（ApiError / request / errorMessage / chatFetch）
+│                             # auth.ts / config.ts / conversations.ts / files.ts / types.ts
+├── queries/                  # TanStack Query：keys.ts + useMe/useLogin/useRegister/useLogout /
+│                             # useConfig / useConversations / useConversation / useConversationMessages /
+│                             # useFiles / useUploadFile / useFileText
 ├── hooks/                    # 组件无关逻辑：useActiveConversation（URL ?c= 同步）、
 │                             # useAutoScroll、useChatSession（useChat + 结束后刷新）
 ├── lib/                      # 纯函数：utils（cn）、format、parts、csv（均配 *.test.ts）
 └── components/
     ├── ui/                   # 无业务基础件：Button / IconButton / Spinner / ErrorState /
     │                         # ErrorBanner / ConfirmDialog / ErrorBoundary
+    ├── auth/                 # AuthPage（登录/注册切换）
     ├── layout/               # 三栏外壳：AppShell / Sidebar / TopBar
     ├── chat/                 # ChatView / MessageList / MessageItem / Composer / Deliverables /
     │                         # ToolTimeline / toolRenderers / DiffView / ApprovalCard /
@@ -169,5 +171,6 @@ frontend/src/
 - 对话流已接 `/api/conversations/{id}/chat`（AI SDK v6 `useChat` + `DefaultChatTransport`），工具时间线覆盖 `shell` / `write_file` / `edit_file` 专用渲染，其余工具走 `toolRenderers.tsx` 的 `default`。
 - 审批卡片、交付物、右侧文件列表/预览（md / txt / csv / 图片 / pdf）、拖拽上传、断线重试、空/加载/失败态均已实现；`ErrorBoundary` 兜底渲染异常。
 - 会话 ID 同步到 URL `?c=`，刷新后停留在原会话。
+- 登录态：`App.tsx` 的 `AuthGate` 用 `useMe()`（`GET /api/auth/me`）判断：未登录显示 `AuthPage`，已登录显示 `AppShell`；`request` 遇到非认证接口 401 会派发 `wb:unauthorized` 事件，`AuthGate` 清空查询缓存并回到登录页；登录/注册/退出成功后 `queryClient.clear()` 避免上一个账号的数据残留；侧栏底部显示当前账号与退出按钮。
 - 单测：`cd frontend && npm test`（vitest，覆盖 `lib/`）。
 - 尚未做：消息虚拟滚动（阶段 2）、暗色切换开关（阶段 2）、⌘K 命令面板（阶段 2）、`impeccable detect` 进 CI（阶段 2）。

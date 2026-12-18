@@ -46,6 +46,8 @@
 
 service 构造参数直接标注这些具体类；测试传入 `tests/fakes.py` 里的假对象（鸭子类型），不需要 Protocol 文件。
 
+认证相关：`services/auth_service.py`（注册/登录/会话校验/退出）配 `repositories/auth_session_repository.py`；`dependencies/auth.py` 的 `current_user` 从 HttpOnly Cookie 取 token 调 `AuthService.authenticate`，失败抛 `Unauthenticated`（401）。所有会话/文件/聊天 service 都按传入的 `user_id` 校验归属，越权统一 404。
+
 ## 4. 错误处理
 
 - 所有业务错误都在 `app/core/exceptions.py`：`AppError` 基类（`code / message / status_code`）+ 子类（`ConversationNotFound`、`ConversationBusy`、`FileTooLarge` …）+ `ErrorCode`。
@@ -66,7 +68,7 @@ service 构造参数直接标注这些具体类；测试传入 `tests/fakes.py` 
 |---|---|---|
 | utils / 纯函数 | 纯函数单测 | `tests/test_utils.py` |
 | services | `tests/fakes.py` 的 `FakeDb` + 假 repo / history / agents，不连库 | `test_file_service.py`、`test_conversation_service.py`、`test_chat_service.py` |
-| 外部能力 | 单测（阶段 2 补 repository 集成测试） | `test_locks.py`、`test_budget.py`、`test_budget_wrap_up.py`、`test_storage.py` |
+| 外部能力 | 单测（阶段 2 补 repository 集成测试） | `test_locks.py`、`test_budget.py`、`test_budget_wrap_up.py`、`test_storage.py`、`test_auth_service.py`、`test_passwords.py` |
 | 分层约束 | ast 检查 import 方向 | `test_architecture.py` |
 
 命令：`cd backend && uv run pytest`、`uv run ruff check app tests alembic`、`uv run ruff format app tests alembic`。

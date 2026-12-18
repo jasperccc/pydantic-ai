@@ -7,6 +7,10 @@ class ErrorCode(StrEnum):
     VALIDATION_ERROR = "validation_error"
     INTERNAL_ERROR = "internal_error"
     HTTP_ERROR = "http_error"
+    UNAUTHENTICATED = "unauthenticated"
+    INVALID_CREDENTIALS = "invalid_credentials"
+    EMAIL_TAKEN = "email_taken"
+    ACCOUNT_DISABLED = "account_disabled"
     CONVERSATION_NOT_FOUND = "conversation_not_found"
     CONVERSATION_BUSY = "conversation_busy"
     FILE_NOT_FOUND = "file_not_found"
@@ -14,7 +18,6 @@ class ErrorCode(StrEnum):
     INVALID_FILE = "invalid_file"
     INVALID_PATH = "invalid_path"
     RUN_START_FAILED = "run_start_failed"
-    LOCAL_USER_MISSING = "local_user_missing"
     BUDGET_EXHAUSTED = "budget_exhausted"
 
 
@@ -26,6 +29,31 @@ class AppError(Exception):
         self.code = str(code)
         self.message = message
         self.status_code = status_code
+
+
+class Unauthenticated(AppError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.UNAUTHENTICATED, "请先登录", 401)
+
+
+class InvalidCredentials(AppError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.INVALID_CREDENTIALS, "邮箱或密码不正确", 401)
+
+
+class EmailTaken(AppError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.EMAIL_TAKEN, "这个邮箱已经注册过了", 409)
+
+
+class AccountDisabled(AppError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.ACCOUNT_DISABLED, "账号已停用，请联系管理员", 403)
+
+
+class InvalidAuthInput(AppError):
+    def __init__(self, message: str) -> None:
+        super().__init__(ErrorCode.VALIDATION_ERROR, message, 400)
 
 
 class ConversationNotFound(AppError):
@@ -73,13 +101,6 @@ class UploadQuotaExceeded(InvalidFile):
 class RunStartFailed(AppError):
     def __init__(self) -> None:
         super().__init__(ErrorCode.RUN_START_FAILED, "启动运行失败，请重试", 500)
-
-
-class LocalUserMissing(AppError):
-    def __init__(self) -> None:
-        super().__init__(
-            ErrorCode.LOCAL_USER_MISSING, "本地用户不存在，请先运行数据库迁移", 500
-        )
 
 
 class BudgetExhausted(AppError):

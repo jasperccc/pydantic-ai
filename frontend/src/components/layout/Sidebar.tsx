@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
-import { PanelLeftClose, Plus, Trash2 } from 'lucide-react'
-import type { Conversation } from '@/api/types'
+import { LogOut, PanelLeftClose, Plus, Trash2 } from 'lucide-react'
+import type { Conversation, User } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { dayGroup } from '@/lib/format'
 import { Button } from '@/components/ui/Button'
@@ -12,18 +12,24 @@ export function Sidebar({
   conversations,
   activeId,
   creating,
+  user,
+  loggingOut,
   onSelect,
   onNew,
   onDelete,
   onCollapse,
+  onLogout,
 }: {
   conversations: Conversation[]
   activeId: string | null
   creating: boolean
+  user: User
+  loggingOut: boolean
   onSelect: (id: string) => void
   onNew: () => void
   onDelete: (conversation: Conversation) => void
   onCollapse: () => void
+  onLogout: () => void
 }) {
   const grouped = useMemo(() => {
     const map: Record<string, Conversation[]> = { 今天: [], 昨天: [], 更早: [] }
@@ -102,12 +108,24 @@ export function Sidebar({
         )}
       </nav>
 
-      <div className="border-t border-border px-3.5 py-3">
-        <div className="flex items-center gap-2 text-[13px] text-text-2">
-          <span className="h-1.5 w-1.5 rounded-full bg-success" />
-          本地模式
+      <div className="border-t border-border px-3 py-3">
+        <div className="flex items-center gap-2">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[12px] font-medium text-text-2">
+            {(user.display_name || user.email || '?').slice(0, 1).toUpperCase()}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[13px] text-text">{user.display_name}</div>
+            <div className="truncate text-[12px] text-text-3">{user.email}</div>
+          </div>
+          <IconButton
+            label="退出登录"
+            disabled={loggingOut}
+            onClick={onLogout}
+            className="h-7 w-7 rounded-md text-text-3"
+          >
+            <LogOut size={14} />
+          </IconButton>
         </div>
-        <div className="mt-0.5 text-[12px] text-text-3">单用户 · 数据存在本机</div>
       </div>
     </aside>
   )
