@@ -2,37 +2,50 @@ import uuid
 
 import pytest
 
-from app.application.conversation_service import ConversationService
 from app.core.config import settings
-from app.domain.errors import ConversationNotFound
-from app.domain.title import DEFAULT_TITLE
-from app.infra.locks import ConversationLocks
-from app.infra.storage.local import LocalStorage
-from tests.fakes import FakeAgents, FakeHistory, FakeUoW
+from app.core.exceptions import ConversationNotFound
+from app.locks import ConversationLocks
+from app.services.conversation_service import ConversationService
+from app.storage.local import LocalStorage
+from app.utils.title import DEFAULT_TITLE
+from tests.fakes import (
+    FakeAgents,
+    FakeConversationRepo,
+    FakeDb,
+    FakeHistory,
+    FakeRunRepo,
+)
 
 USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
 
 @pytest.fixture
 def env(tmp_path):
-    uow = FakeUoW()
+    db = FakeDb()
+    conversations = FakeConversationRepo()
     storage = LocalStorage(tmp_path)
     history = FakeHistory(messages=[{"id": "m1", "role": "user", "parts": []}])
     agents = FakeAgents()
     locks = ConversationLocks()
     service = ConversationService(
-        uow, storage=storage, history=history, agents=agents, locks=locks
+        db,
+        conversations=conversations,
+        runs=FakeRunRepo(),
+        storage=storage,
+        history=history,
+        agents=agents,
+        locks=locks,
     )
-    return uow, storage, history, agents, locks, service
+    return db, conversations, storage, history, agents, locks, service
 
 
 @pytest.mark.asyncio
 async def test_create_conversation_creates_workspace(env):
-    uow, storage, _, _, _, service = env
+    db, _, storage, _, _, _, service = env
     conversation = await service.create(USER_ID)
     assert conversation.title == DEFAULT_TITLE
     assert conversation.model == settings.default_model
-    assert uow.commits == 1
+    assert db.commits == 1
     workspace = storage.workspace_path(str(conversation.id))
     assert (workspace / "inputs").is_dir()
     assert (workspace / "outputs").is_dir()
@@ -40,7 +53,7 @@ async def test_create_conversation_creates_workspace(env):
 
 @pytest.mark.asyncio
 async def test_get_raises_when_missing_or_other_user(env):
-    _, _, _, _, _, service = env
+    _, _, _, _, _, _, service = env
     with pytest.raises(ConversationNotFound):
         await service.get(uuid.uuid4(), USER_ID)
     conversation = await service.create(USER_ID)
@@ -50,7 +63,7 @@ async def test_get_raises_when_missing_or_other_user(env):
 
 @pytest.mark.asyncio
 async def test_messages_uses_user_scope(env):
-    _, _, history, _, _, service = env
+    _, _, _, history, _, _, service = env
     conversation = await service.create(USER_ID)
     messages = await service.messages(conversation.id, USER_ID)
     assert messages == [{"id": "m1", "role": "user", "parts": []}]
@@ -59,14 +72,14 @@ async def test_messages_uses_user_scope(env):
 
 @pytest.mark.asyncio
 async def test_delete_cleans_everything(env):
-    uow, storage, history, agents, locks, service = env
+    _, conversations, storage, history, agents, locks, service = env
     conversation = await service.create(USER_ID)
     cid = str(conversation.id)
     await locks.acquire(cid)
 
     await service.delete(conversation.id, USER_ID)
 
-    assert conversation.id not in uow.conversations.items
+    assert conversation.id not in conversations.items
     assert history.deleted == [(cid, str(USER_ID))]
     assert agents.dropped == [cid]
     assert cid not in locks._locks
@@ -75,11 +88,14 @@ async def test_delete_cleans_everything(env):
 
 @pytest.mark.asyncio
 async def test_delete_tolerates_history_failure(env, tmp_path):
-    uow = FakeUoW()
+    db = FakeDb()
+    conversations = FakeConversationRepo()
     storage = LocalStorage(tmp_path)
     history = FakeHistory(fail_delete=True)
     service = ConversationService(
-        uow,
+        db,
+        conversations=conversations,
+        runs=FakeRunRepo(),
         storage=storage,
         history=history,
         agents=FakeAgents(),
@@ -88,4 +104,4 @@ async def test_delete_tolerates_history_failure(env, tmp_path):
     conversation = await service.create(USER_ID)
 
     await service.delete(conversation.id, USER_ID)
-    assert conversation.id not in uow.conversations.items
+    assert conversation.id not in conversations.items

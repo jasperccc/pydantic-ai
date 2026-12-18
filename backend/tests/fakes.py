@@ -1,6 +1,26 @@
 from types import SimpleNamespace
 
-from app.application.ports import UsageTotals
+from app.repositories.run_repository import UsageTotals
+
+
+class FakeDb:
+    """替代 AsyncSession：只记录 commit/rollback 次数，refresh/flush 空操作。"""
+
+    def __init__(self):
+        self.commits = 0
+        self.rollbacks = 0
+
+    async def commit(self):
+        self.commits += 1
+
+    async def rollback(self):
+        self.rollbacks += 1
+
+    async def flush(self):
+        return None
+
+    async def refresh(self, instance):
+        return None
 
 
 class FakeUserRepo:
@@ -137,37 +157,6 @@ class FakeFileRepo:
 
     async def delete(self, record):
         self.items.pop(record.id, None)
-
-
-class FakeUoW:
-    def __init__(self):
-        self.users = FakeUserRepo()
-        self.conversations = FakeConversationRepo()
-        self.runs = FakeRunRepo()
-        self.files = FakeFileRepo()
-        self.commits = 0
-        self.rollbacks = 0
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, tb):
-        return None
-
-    async def commit(self):
-        self.commits += 1
-
-    async def rollback(self):
-        self.rollbacks += 1
-
-    async def flush(self):
-        return None
-
-    async def refresh(self, instance):
-        return None
-
-    async def ping(self):
-        return None
 
 
 class FakeHistory:

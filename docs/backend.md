@@ -46,56 +46,69 @@ backend/
 │   ├── env.py
 │   └── versions/                 # 迁移脚本（自动生成 + 手改）
 ├── app/
-│   ├── main.py                   # create_app、lifespan 组装 infra、注册路由与异常处理器
+│   ├── main.py                   # create_app、lifespan 建外部能力、注册路由与异常处理器
 │   ├── core/                     # 横切关注点
 │   │   ├── config.py             # Settings（读 .env）
-│   │   ├── errors.py             # AppError + ErrorCode + 全局异常处理器
+│   │   ├── exceptions.py         # AppError + 子类 + ErrorCode
+│   │   ├── exception_handlers.py # 统一 {"code", "message"} 错误响应
 │   │   └── observability.py      # Logfire 初始化
-│   ├── domain/                   # 纯规则，不碰 IO / DB
-│   │   ├── errors.py             # 领域异常（ConversationNotFound / FileTooLarge ...）
-│   │   ├── naming.py             # 文件名清洗、去重命名
-│   │   ├── files.py              # 允许的后缀、MIME 判断、产物大小上限
-│   │   ├── pricing.py            # usage → 美元成本
-│   │   └── title.py              # 首条消息生成标题
-│   ├── application/              # 用例编排 + 事务边界
-│   │   ├── ports.py              # Protocol：Repository / UnitOfWork / Storage / Locks / AgentFactory / ConversationHistory
-│   │   ├── chat_service.py       # 会话锁、run 开始、流包装、结束/取消
-│   │   ├── conversation_service.py
-│   │   ├── file_service.py       # 上传配额、outputs 对账（reconcile_outputs）
-│   │   └── run_service.py        # run 状态机与落库
 │   ├── api/                      # 接口层：只做 HTTP
-│   │   ├── deps.py               # 依赖组装（唯一同时 import api/application/infra 的地方）
-│   │   ├── schemas.py            # HTTP 请求/响应模型
-│   │   └── routers/
+│   │   └── v1/
+│   │       ├── api.py            # 聚合所有 router
 │   │       ├── chat.py           # POST /api/conversations/{id}/chat（SSE）
 │   │       ├── conversations.py  # 会话增删查 + messages
 │   │       ├── files.py          # 上传 inputs、列出/下载 outputs
 │   │       └── health.py         # /health、/config
-│   └── infra/                    # 适配层：实现 application/ports.py 的端口
-│       ├── db/
-│       │   ├── engine.py         # SQLAlchemy async engine + SessionLocal
-│       │   ├── models.py         # ORM 表定义
-│       │   ├── uow.py            # SqlAlchemyUnitOfWork
-│       │   └── repositories/     # users / conversations / runs / files
-│       ├── storage/
-│       │   └── local.py          # LocalStorage（阶段 2 换沙箱/对象存储）
-│       ├── agents/
-│       │   ├── instructions.py   # 系统指令（design.md B1）
-│       │   ├── factory.py        # build_model / build_agent
-│       │   └── registry.py       # AgentRegistry（按会话缓存，有上限）
-│       ├── harness/
-│       │   └── store.py          # HarnessConversationHistory（包装 PostgresConversationStore）
-│       └── locks.py              # ConversationLocks（进程内；阶段 3 换 DB 锁）
-└── tests/                        # domain / application（假实现）/ infra 测试
+│   ├── dependencies/             # 依赖注入：db / 当前用户 / 各 service
+│   │   ├── database.py           # get_db（请求级 session）
+│   │   ├── auth.py               # current_user（阶段 1 固定本地用户）
+│   │   └── services.py           # get_conversation_service / get_file_service / get_chat_service
+│   ├── schemas/                  # HTTP 请求/响应模型
+│   │   ├── conversation.py
+│   │   ├── file.py
+│   │   └── config.py
+│   ├── services/                 # 业务层：用例编排 + 事务边界（唯一 commit 的地方）
+│   │   ├── chat_service.py       # 会话锁、run 开始、流包装、结束/取消
+│   │   ├── conversation_service.py
+│   │   ├── file_service.py       # 上传配额、outputs 对账（reconcile_outputs）
+│   │   └── run_service.py        # run 状态机与落库（流式收尾用 SessionLocal 工厂）
+│   ├── repositories/             # 数据访问：构造拿 db，不 commit
+│   │   ├── user_repository.py
+│   │   ├── conversation_repository.py
+│   │   ├── run_repository.py     # 含 UsageTotals
+│   │   └── file_repository.py
+│   ├── models/                   # SQLAlchemy ORM 表
+│   │   ├── base.py
+│   │   ├── user.py
+│   │   ├── conversation.py
+│   │   ├── run.py
+│   │   └── file.py
+│   ├── db/
+│   │   └── session.py            # engine + SessionLocal
+│   ├── agents/
+│   │   ├── instructions.py       # 系统指令（design.md B1）
+│   │   ├── factory.py            # build_model / build_agent
+│   │   └── registry.py           # AgentRegistry（按会话缓存，有上限）
+│   ├── storage/
+│   │   └── local.py              # LocalStorage（阶段 2 换沙箱/对象存储）
+│   ├── harness/
+│   │   └── store.py              # HarnessConversationHistory（包装 PostgresConversationStore）
+│   ├── locks.py                  # ConversationLocks（进程内；阶段 3 换 DB 锁）
+│   └── utils/                    # 纯函数，不碰 IO / DB
+│       ├── naming.py             # 文件名清洗、去重命名
+│       ├── files.py              # 允许的后缀、MIME 判断、产物大小上限
+│       ├── pricing.py            # usage → 美元成本
+│       └── title.py              # 首条消息生成标题
+└── tests/                        # 纯函数 / service（假实现）/ 外部能力 / 分层约束测试
 ```
 
-分层规则（详见 [backend-architecture.md](backend-architecture.md)）：**api 只做 HTTP 参数解析和调用用例；application 负责用例编排与事务（只有这里 commit）；domain 是纯规则；infra 实现端口（repository / storage / agent / harness / locks）；依赖方向 `api → application → domain`，`infra → application.ports / domain`，组装只在 `main.py` 与 `api/deps.py`**。
+分层规则（详见 [backend-architecture.md](backend-architecture.md)）：**api 只做 HTTP 参数解析和调用 service；service 负责用例编排与事务（只有这里 commit）；repository 只做数据访问（不 commit）；models 是表结构；utils 是纯函数；外部能力放 agents / storage / harness / locks；依赖方向 `api → services → repositories → models`，组装只在 `main.py` 与 `dependencies/services.py`；`tests/test_architecture.py` 用 ast 守着这条方向**。
 
 ## 4. 请求流程与骨架代码
 
 ```
 浏览器 POST /api/conversations/{id}/chat
-  → api/chat.py：认证（阶段 1 固定 local 用户）→ 校验会话归属
+  → api/v1/chat.py：认证（阶段 1 固定 local 用户）→ chat_service.begin() 校验会话归属、加锁、建 run
   → VercelAIAdapter.dispatch_request(...)：加载会话历史、运行 Agent、转成 SSE
       → Agent（Coder + 能力）在 workspace 里调工具
       → on_complete 回调：写 runs 表（tokens/成本/耗时）→ 扫描 outputs/ 登记 files 表
@@ -108,45 +121,58 @@ backend/
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 import asyncpg
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from pydantic_ai_harness.conversation_store import PostgresConversationStore
 
-from app.config import settings
-from app.api import chat, conversations, files, health
-from app.services.agent_service import build_agent
+from app.agents.registry import AgentRegistry
+from app.api.v1.api import api_router
+from app.core.config import settings
+from app.db.session import SessionLocal, engine
+from app.harness.store import HarnessConversationHistory
+from app.locks import ConversationLocks
+from app.services.run_service import RunService
+from app.storage.local import LocalStorage
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     pool = await asyncpg.create_pool(settings.database_dsn)          # 给 Harness 会话存储用
-    engine = create_async_engine(settings.sqlalchemy_url)            # 给 SQLAlchemy ORM 用
-    app.state.pg_pool = pool
-    app.state.session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    app.state.conversation_store = PostgresConversationStore(pool=pool)
-    app.state.agent = build_agent(settings)                          # 模型 + Coder + 能力
+    conversation_store = PostgresConversationStore(pool=pool)
+    storage = LocalStorage(settings.workspace_root)
+    app.state.storage = storage
+    app.state.history = HarnessConversationHistory(conversation_store)
+    app.state.locks = ConversationLocks()
+    app.state.agents = AgentRegistry(storage, spend_store)
+    app.state.run_service = RunService(SessionLocal, storage)        # 流式收尾自己开 session
     yield
     await pool.close()
     await engine.dispose()
 
 app = FastAPI(lifespan=lifespan)
-for r in (chat.router, conversations.router, files.router, health.router):
-    app.include_router(r, prefix="/api")
+app.include_router(api_router, prefix="/api")
 ```
 
-`app/api/chat.py` 骨架：
+`app/api/v1/chat.py` 骨架：
 
 ```python
 @router.post("/conversations/{conversation_id}/chat")
-async def chat(conversation_id: str, request: Request, user=Depends(current_user)):
-    return await VercelAIAdapter.dispatch_request(
+async def chat(
+    conversation_id: uuid.UUID,
+    request: Request,
+    user: User = Depends(current_user),
+    chat_service: ChatService = Depends(get_chat_service),
+):
+    session = await chat_service.begin(conversation_id, user.id)   # 锁 + run + agent
+    response = await VercelAIAdapter.dispatch_request(
         request,
-        agent=request.app.state.agent,
+        agent=session.agent,
         sdk_version=6,
-        conversation_store=request.app.state.conversation_store,
+        conversation_store=session.conversation_store,
         conversation_scope=str(user.id),
-        conversation_id=conversation_id,
-        usage_limits=UsageLimits(request_limit=settings.request_limit),
-        on_complete=record_run_and_files,     # services/run_service.py
+        conversation_id=str(conversation_id),
+        usage_limits=UsageLimits(request_limit=chat_service.request_limit),
+        on_complete=lambda result: chat_service.complete(session, result),
     )
+    response.body_iterator = chat_service.wrap_stream(session, response.body_iterator)
+    return response
 ```
 
 ## 5. 关键行为约定（C 组）

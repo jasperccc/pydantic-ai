@@ -1,7 +1,7 @@
 import pytest
 
-from app.domain.errors import ConversationBusy
-from app.infra.locks import ConversationLocks
+from app.core.exceptions import ConversationBusy
+from app.locks import ConversationLocks
 
 
 @pytest.mark.asyncio

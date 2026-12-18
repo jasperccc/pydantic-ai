@@ -7,7 +7,7 @@
 - `docs/design.md` —— 产品交互约定（A）、Agent 行为（B）、成本、失败、安全（G）、验收（F）
 - `docs/roadmap.md` —— 阶段 0–4，当前做哪一期看这里
 - `docs/backend.md` —— Python 工程、数据库表 DDL、部署（nginx / Docker）
-- `docs/backend-architecture.md` —— 后端分层规则（api / application / domain / infra / core、ports、事务、测试）—— **改后端代码前必读**
+- `docs/backend-architecture.md` —— 后端分层规则（api/v1 / services / repositories / models / dependencies / core / utils，事务、错误、测试、新增功能清单）—— **改后端代码前必读**
 - `docs/frontend.md` —— 界面规范（tokens、组件、交互、动效、质量门禁）—— **写任何前端代码前必读**
 - `docs/decisions.md` —— 唯一决策记录；不要擅自违反，要改先改这里并记变更
 - `docs/archive/` —— 旧版文档备份，不要参考

@@ -64,6 +64,7 @@
 | C5 | 阶段 1 的"停止"：断开连接；runs 标 `cancelled`；本轮历史不保存，用户可重发 |
 | C6 | 成本记录：`on_complete` 用 `result.usage()` + genai-prices 写 runs；算不出记 0 并打日志 |
 | C7 | 启动顺序：postgres 健康检查通过 → backend 先 `alembic upgrade head` 再起 uvicorn |
+| C8 | 后端目录：按层扁平命名 `api/v1 · core · schemas · services · repositories · models · db · dependencies · agents · storage · harness · locks.py · utils`；repository 不 commit、service 管事务、错误统一在 `core/exceptions.py`；不引入 Protocol 端口与 UnitOfWork；依赖方向由 `tests/test_architecture.py` 守护 |
 
 ## 五、U 前端（原 D 组）
 
@@ -107,3 +108,4 @@
 ## 变更记录
 
 - 2026-12-18 初版：合并原 decisions.md 与 open-items.md；前端组 D 改名 U；A7/D19 明确"阶段 1 亮色为主、暗色 token 备好、开关阶段 2"。
+- 2026-12-18 后端分层调整（C8）：由 `api/application/domain/infra/core` + ports + UnitOfWork 改为按层扁平目录（参照课程项目），删掉 Protocol 端口与 UoW，service 直接拿 db 与 repo；API 路径、表结构、前端行为不变。

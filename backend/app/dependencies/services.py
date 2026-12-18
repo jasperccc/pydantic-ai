@@ -1,0 +1,85 @@
+"""依赖组装：把 db 和外部能力（storage / agents / locks / history）注入到各 service。"""
+
+from fastapi import Depends, Request
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.registry import AgentRegistry
+from app.core.config import settings
+from app.dependencies.database import get_db
+from app.harness.store import HarnessConversationHistory
+from app.locks import ConversationLocks
+from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.file_repository import FileRepository
+from app.repositories.run_repository import RunRepository
+from app.services.chat_service import ChatService
+from app.services.conversation_service import ConversationService
+from app.services.file_service import FileService
+from app.services.run_service import RunService
+from app.storage.local import LocalStorage
+
+
+def get_storage(request: Request) -> LocalStorage:
+    return request.app.state.storage
+
+
+def get_history(request: Request) -> HarnessConversationHistory:
+    return request.app.state.history
+
+
+def get_locks(request: Request) -> ConversationLocks:
+    return request.app.state.locks
+
+
+def get_agents(request: Request) -> AgentRegistry:
+    return request.app.state.agents
+
+
+def get_run_service(request: Request) -> RunService:
+    return request.app.state.run_service
+
+
+def get_conversation_service(
+    db: AsyncSession = Depends(get_db),
+    storage: LocalStorage = Depends(get_storage),
+    history: HarnessConversationHistory = Depends(get_history),
+    agents: AgentRegistry = Depends(get_agents),
+    locks: ConversationLocks = Depends(get_locks),
+) -> ConversationService:
+    return ConversationService(
+        db,
+        conversations=ConversationRepository(db),
+        runs=RunRepository(db),
+        storage=storage,
+        history=history,
+        agents=agents,
+        locks=locks,
+    )
+
+
+def get_file_service(
+    db: AsyncSession = Depends(get_db),
+    storage: LocalStorage = Depends(get_storage),
+) -> FileService:
+    return FileService(
+        db,
+        conversations=ConversationRepository(db),
+        files=FileRepository(db),
+        storage=storage,
+    )
+
+
+def get_chat_service(
+    db: AsyncSession = Depends(get_db),
+    locks: ConversationLocks = Depends(get_locks),
+    agents: AgentRegistry = Depends(get_agents),
+    history: HarnessConversationHistory = Depends(get_history),
+    runs: RunService = Depends(get_run_service),
+) -> ChatService:
+    return ChatService(
+        conversations=ConversationRepository(db),
+        locks=locks,
+        agents=agents,
+        history=history,
+        runs=runs,
+        request_limit=settings.request_limit,
+    )

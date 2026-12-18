@@ -2,10 +2,10 @@ import uuid
 
 import pytest
 
-from app.application.chat_service import ChatService
-from app.domain.errors import ConversationBusy, RunStartFailed
-from app.infra.locks import ConversationLocks
-from tests.fakes import FakeAgents, FakeHistory, FakeUoW
+from app.core.exceptions import ConversationBusy, ConversationNotFound, RunStartFailed
+from app.locks import ConversationLocks
+from app.services.chat_service import ChatService
+from tests.fakes import FakeAgents, FakeConversationRepo, FakeHistory
 
 USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
@@ -34,8 +34,8 @@ class FakeRuns:
 
 @pytest.fixture
 def env():
-    uow = FakeUoW()
-    conversation = uow.conversations.create(
+    conversations = FakeConversationRepo()
+    conversation = conversations.create(
         id=uuid.uuid4(),
         user_id=USER_ID,
         title="新会话",
@@ -47,9 +47,14 @@ def env():
     history = FakeHistory()
     runs = FakeRuns()
     service = ChatService(
-        uow, locks=locks, agents=agents, history=history, runs=runs, request_limit=200
+        conversations=conversations,
+        locks=locks,
+        agents=agents,
+        history=history,
+        runs=runs,
+        request_limit=200,
     )
-    return uow, conversation, locks, agents, history, runs, service
+    return conversations, conversation, locks, agents, history, runs, service
 
 
 @pytest.mark.asyncio
@@ -70,8 +75,6 @@ async def test_begin_locks_conversation_and_creates_run(env):
 @pytest.mark.asyncio
 async def test_begin_missing_conversation(env):
     _, _, _, _, _, _, service = env
-    from app.domain.errors import ConversationNotFound
-
     with pytest.raises(ConversationNotFound):
         await service.begin(uuid.uuid4(), USER_ID)
 

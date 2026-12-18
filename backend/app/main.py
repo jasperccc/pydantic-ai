@@ -6,17 +6,16 @@ from fastapi import FastAPI
 from pydantic_ai_harness.conversation_store import PostgresConversationStore
 from pydantic_ai_harness.spend_limits import PostgresSpendStore
 
-from app.api.routers import chat, conversations, files, health
-from app.application.run_service import RunService
+from app.agents.registry import AgentRegistry
+from app.api.v1.api import api_router
 from app.core.config import settings
-from app.core.errors import register_exception_handlers
+from app.core.exception_handlers import register_exception_handlers
 from app.core.observability import configure_observability
-from app.infra.agents.registry import AgentRegistry
-from app.infra.db.engine import SessionLocal, engine
-from app.infra.db.uow import SqlAlchemyUnitOfWork
-from app.infra.harness.store import HarnessConversationHistory
-from app.infra.locks import ConversationLocks
-from app.infra.storage.local import LocalStorage
+from app.db.session import SessionLocal, engine
+from app.harness.store import HarnessConversationHistory
+from app.locks import ConversationLocks
+from app.services.run_service import RunService
+from app.storage.local import LocalStorage
 
 logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO))
 
@@ -36,9 +35,7 @@ async def lifespan(app: FastAPI):
     app.state.history = HarnessConversationHistory(conversation_store)
     app.state.locks = ConversationLocks()
     app.state.agents = AgentRegistry(storage, spend_store)
-    app.state.run_service = RunService(
-        lambda: SqlAlchemyUnitOfWork(SessionLocal), storage
-    )
+    app.state.run_service = RunService(SessionLocal, storage)
 
     configure_observability(app)
     yield
@@ -48,8 +45,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="通用任务工作台", version="0.1.0", lifespan=lifespan)
-    for router in (health.router, conversations.router, chat.router, files.router):
-        app.include_router(router, prefix="/api")
+    app.include_router(api_router, prefix="/api")
     register_exception_handlers(app)
     return app
 

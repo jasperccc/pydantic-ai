@@ -48,7 +48,7 @@
 | [design.md](design.md) | 产品与 Agent 设计：交互约定、能力清单、工具分级、交付物、成本、失败、安全 | 想知道"Agent 怎么干活" |
 | [roadmap.md](roadmap.md) | 分期路线：阶段 0–4 的目标、做什么、不做什么、验收标准 | 想知道"下一步做什么" |
 | [backend.md](backend.md) | Python 工程 + 数据库表 + 部署（nginx / Docker） | 写后端、建表、部署时查 |
-| [backend-architecture.md](backend-architecture.md) | 后端分层规则：api / application / domain / infra / core、端口与事务边界 | 改后端代码前必读 |
+| [backend-architecture.md](backend-architecture.md) | 后端分层规则：api/v1 / services / repositories / models / dependencies / core / utils、事务边界、错误、测试 | 改后端代码前必读 |
 | [frontend.md](frontend.md) | 界面规范：设计 tokens、组件、交互、动效、质量门禁 | 写界面前必读 |
 | [decisions.md](decisions.md) | **唯一决策记录**：全部已定/默认条目，想改哪条说编号 | 有异议时查 |
 | archive/ | 旧版文档备份，不参与日常阅读 | 不用看 |
