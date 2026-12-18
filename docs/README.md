@@ -26,7 +26,7 @@
 | Agent | Pydantic AI + pydantic-ai-harness（0.82.x，锁版本）：`Coder` + WebSearch/WebFetch + Permissions + SpendLimits |
 | 数据库 | 只用 PostgreSQL（会话历史用 `PostgresConversationStore`，业务表同库） |
 | 执行环境 | 阶段 1 用 `LocalWorkspace`；阶段 2 起每会话一个 Docker 沙箱 |
-| 部署 | nginx + Docker Compose（nginx / backend / postgres 三个服务） |
+| 部署 | nginx + Docker Compose（nginx 入口 / frontend / backend / postgres 四个服务） |
 | 模型 | 默认 `deepseek:deepseek-chat`（`DEEPSEEK_API_KEY`） |
 | 可观测 | OpenTelemetry → Logfire |
 

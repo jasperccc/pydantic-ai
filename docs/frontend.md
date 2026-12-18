@@ -55,7 +55,7 @@ frontend/src/
 
 **依赖方向**：`components → hooks / queries → api`、`components → lib`；`api` 不 import `queries` / `components`，`queries` 不 import `components`，`lib` 不依赖 React。组件之间优先复用 `ui/`，跨功能复用走 `lib/` 或 `hooks/`。路径别名 `@/` 指向 `src/`（vite `resolve.alias` + tsconfig `paths`）。
 
-**接口访问**：前端只发同源相对路径 `/api/...`，不写后端地址。开发与部署都通过 nginx 入口 `http://localhost` 访问，`deploy/nginx/nginx.conf` 把 `/api/` 反代到 Docker 内网 `backend:8000`；`vite.config.ts` 只保留构建配置（插件 + `@` 别名），不放本地 dev proxy。`npm run dev` 仅用于无接口的静态界面预览。
+**接口访问**：前端只发同源相对路径 `/api/...`，不写后端地址。开发与部署都通过入口 nginx 的 `http://localhost` 访问：`deploy/nginx/gateway/nginx.conf` 把 `/` 反代到 Docker 内网的 `frontend:80`（静态前端容器），把 `/api/` 反代到 `backend:8000`；`vite.config.ts` 只保留构建配置（插件 + `@` 别名），不放本地 dev proxy。`npm run dev` 仅用于无接口的静态界面预览。
 
 **三条状态规则**：
 

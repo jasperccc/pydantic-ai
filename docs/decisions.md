@@ -82,9 +82,9 @@
 
 | 编号 | 约定 |
 |---|---|
-| E1 | Compose 三个服务都在自定义内网 `pydantic-ai`（compose 里 `name: pydantic-ai` 固定网络名）：nginx（唯一对外，映射 80；443 阶段 2 上 HTTPS 再加，静态 + 反代 `/api`）、backend（8000 仅内网）、postgres（5432 仅内网，不映射宿主端口）；账号密码统一放 `.env` 的 `POSTGRES_*`；三个服务都有 healthcheck，nginx 等 backend 健康后再启动；日志 json-file 10m×3；基础镜像固定小版本 |
+| E1 | Compose 四个服务都在自定义内网 `pydantic-ai`（compose 里 `name: pydantic-ai` 固定网络名）：nginx 入口网关（唯一对外，映射 80；443 阶段 2 上 HTTPS 再加；`/` → `frontend:80`、`/api/` → `backend:8000`）、frontend（80 仅内网，nginx 托管 `dist/`）、backend（8000 仅内网）、postgres（5432 仅内网，不映射宿主端口）；账号密码统一放 `.env` 的 `POSTGRES_*`；frontend / backend 都有 healthcheck，入口 nginx 等 frontend 和 backend 健康后再启动；日志 json-file 10m×3；基础镜像固定小版本 |
 | E2 | nginx：`proxy_buffering off`、`proxy_read_timeout 3600s`、`client_max_body_size 25m`、HTTP/1.1 |
-| E3 | 镜像：`backend/Dockerfile`（`python:3.13.18-slim` + `uv:0.14.0` 多阶段）、`frontend/Dockerfile`（`node:22.24-alpine` 构建后交给 `nginx:1.31.11-alpine`）；nginx 配置单独放 `deploy/nginx/nginx.conf`，compose 只读挂载整个 `deploy/nginx` 目录 |
+| E3 | 镜像：`backend/Dockerfile`（`python:3.13.18-slim` + `uv:0.14.0` 多阶段）、`frontend/Dockerfile`（`node:22.24-alpine` 构建 `dist/` 后拷进 `nginx:1.31.11-alpine`，只 `EXPOSE 80`）；入口 nginx 直接用官方 `nginx:1.31.11-alpine`；nginx 配置放 `deploy/nginx/gateway/nginx.conf` 与 `deploy/nginx/frontend/nginx.conf`，compose 分别只读挂载对应目录 |
 | E4 | 卷与配置：命名卷 `pgdata`、`workspaces`（固定名 `pydantic-ai_pgdata`、`pydantic-ai_workspaces`）；`.env` 用 env_file 注入，不进镜像 |
 | E5 | 访问：本地 `http://localhost`（80），不做 HTTPS；阶段 2 上线再加 443 映射与证书 |
 
@@ -113,3 +113,4 @@
 - 2026-12-18 后端去掉 `api/v1` 中间层：路由直接放 `app/api/`，`api_router` 挂 `/api` 前缀。
 - 2026-12-18 前端架构调整（U7）：拆 `App.tsx` 为 `QueryClientProvider + ErrorBoundary + AppShell`，新增 `api / queries / hooks / ui / layout / chat / workspace` 分层；引入 `@tanstack/react-query` 与 `vitest`，移除未使用的 `motion`、`react-resizable-panels`；会话 ID 同步 URL `?c=`；`docs/frontend.md` §3/§4 已同步。
 - 2026-12-18 去掉 `vite.config.ts` 的 `server.proxy`：接口统一走同源 `/api/...`，由 `deploy/nginx/nginx.conf` 反代到 Docker 内网 `backend:8000`；vite 配置只保留构建相关（插件 + `@` 别名）。
+- 2026-12-18 部署拆分为独立 frontend 容器（E1/E3 更新）：入口 nginx 改用官方 `nginx:1.31.11-alpine` 只做反代（`/` → `frontend:80`、`/api/` → `backend:8000`），frontend 容器由 `frontend/Dockerfile` 构建、只托管静态文件；配置拆成 `deploy/nginx/gateway/nginx.conf` 与 `deploy/nginx/frontend/nginx.conf`，分别整目录只读挂载。
