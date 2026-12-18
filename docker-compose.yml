@@ -53,37 +53,18 @@ services:
       - "8000"
     logging: *default-logging
 
-  frontend:
+  nginx:
     build: ./frontend
     image: pydantic-ai-frontend:local
     restart: unless-stopped
-    volumes:
-      # 挂整个目录而不是单个文件：避免宿主机编辑器替换文件导致容器内挂载失效
-      - ./deploy/nginx/frontend:/etc/nginx/conf.d:ro
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null 2>&1 || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-    networks:
-      - workbench
-    expose:
-      - "80"
-    logging: *default-logging
-
-  nginx:
-    image: nginx:1.31.11-alpine
-    restart: unless-stopped
     ports:
-      # 只有入口 nginx 对外暴露端口；frontend / backend / postgres 只在 Docker 内网可达
-      # 阶段 2 上 HTTPS 时再加 "443:443" 并在 deploy/nginx/gateway/nginx.conf 里启用 443 server
+      # 只有 nginx 对外暴露端口；backend / postgres 只在 Docker 内网可达
+      # 阶段 2 上 HTTPS 时再加 "443:443" 并在 deploy/nginx/nginx.conf 里启用 443 server
       - "80:80"
     volumes:
       # 挂整个目录而不是单个文件：避免宿主机编辑器替换文件导致容器内挂载失效
-      - ./deploy/nginx/gateway:/etc/nginx/conf.d:ro
+      - ./deploy/nginx:/etc/nginx/conf.d:ro
     depends_on:
-      frontend:
-        condition: service_healthy
       backend:
         condition: service_healthy
     healthcheck:

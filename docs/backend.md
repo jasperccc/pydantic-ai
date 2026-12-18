@@ -228,7 +228,7 @@ dev = ["pytest", "pytest-asyncio", "httpx", "ruff", "pyright"]
 
 ## 8. Docker 里也用 uv
 
-镜像文件放回各自目录：`backend/Dockerfile`、`frontend/Dockerfile`；nginx 配置放 `deploy/nginx/`（`gateway/nginx.conf` 给入口 nginx 容器，`frontend/nginx.conf` 给前端静态容器，由 compose 以只读卷整目录挂载，改完 `docker compose restart nginx frontend` 生效）。根目录 `docker-compose.yml` 统一编排。
+镜像文件放回各自目录：`backend/Dockerfile`、`frontend/Dockerfile`；只有 nginx 配置放 `deploy/nginx/nginx.conf`（由 compose 以只读卷整目录挂载进 nginx 容器，改完 `docker compose restart nginx` 生效）。根目录 `docker-compose.yml` 统一编排。
 
 镜像构建不用 `pip install`，直接 `uv sync --frozen` 按 `uv.lock` 装：
 
@@ -452,16 +452,15 @@ ORDER BY path;
 
 | 服务 | 端口 | 作用 |
 |---|---|---|
-| nginx | 对外 80（443 阶段 2 再加） | 入口网关：`/` 反代到 `frontend:80`，`/api/` 反代到 `backend:8000`；**唯一对外暴露端口的服务** |
-| frontend | 80（仅 Docker 内网） | 静态前端容器：nginx 托管 `dist/`（SPA 回退 + 静态资源缓存） |
+| nginx | 对外 80（443 阶段 2 再加） | 托管前端静态文件（`dist/`）+ 把 `/api/` 反代到 `backend:8000`；**唯一对外暴露端口的服务** |
 | backend | 8000（仅 Docker 内网） | FastAPI + Uvicorn |
 | postgres | 5432（仅 Docker 内网） | 唯一数据库 |
 
-四个服务都在自定义 bridge 网络 `pydantic-ai` 里（compose 里用 `name: pydantic-ai` 固定网络名，不带项目前缀），互相用服务名访问（`frontend:80`、`backend:8000`、`postgres:5432`），`frontend` / `backend` / `postgres` 不映射宿主端口。HTTPS 配置以注释形式放在 `deploy/nginx/gateway/nginx.conf` 里，阶段 2 启用 443 时再把端口映射加回来。
+三个服务都在自定义 bridge 网络 `pydantic-ai` 里（compose 里用 `name: pydantic-ai` 固定网络名，不带项目前缀），互相用服务名访问（`postgres:5432`、`backend:8000`），`postgres` / `backend` 不映射宿主端口。HTTPS 配置以注释形式放在 `deploy/nginx/nginx.conf` 里，阶段 2 启用 443 时再把端口映射加回来。
 
 命名卷：`pgdata`（固定名 `pydantic-ai_pgdata`，数据库数据）、`workspaces`（固定名 `pydantic-ai_workspaces`，阶段 1 工作区目录）（E4）。
 
-规范要点（都已落到 `docker-compose.yml`）：顶层 `name: pydantic-ai`；数据库账号密码只放 `.env` 的 `POSTGRES_*`，`DATABASE_URL` 用变量拼接；frontend / backend 都有 healthcheck（frontend 探 `/`，backend 用 Python 探 `/api/health`），入口 nginx 等 frontend 和 backend 都健康后再启动；四个服务日志 `json-file` 限 10m×3；基础镜像固定小版本；入口 nginx 挂载 `deploy/nginx/gateway`、frontend 挂载 `deploy/nginx/frontend`（都是整目录只读挂载，不挂单文件）；构建镜像显式命名 `pydantic-ai-backend:local` / `pydantic-ai-frontend:local`，入口 nginx 直接用官方镜像 `nginx:1.31.11-alpine`。
+规范要点（都已落到 `docker-compose.yml`）：顶层 `name: pydantic-ai`；数据库账号密码只放 `.env` 的 `POSTGRES_*`，`DATABASE_URL` 用变量拼接；backend 有 healthcheck（Python 探 `/api/health`），nginx 等 backend 健康后再启动，自身 healthcheck 探 `/api/health`；三个服务日志 `json-file` 限 10m×3；基础镜像固定小版本；nginx 挂载整个 `deploy/nginx` 目录而不是单个文件；构建镜像显式命名 `pydantic-ai-backend:local` / `pydantic-ai-frontend:local`。
 
 ### 10.2 docker-compose 示意
 
@@ -509,29 +508,14 @@ services:
     expose: ["8000"]
     logging: *default-logging
 
-  frontend:
+  nginx:
     build: ./frontend
     image: pydantic-ai-frontend:local
-    volumes:
-      - ./deploy/nginx/frontend:/etc/nginx/conf.d:ro
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null 2>&1 || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-    networks: [workbench]
-    expose: ["80"]
-    logging: *default-logging
-
-  nginx:
-    image: nginx:1.31.11-alpine
     ports:
       - "80:80"          # 443 阶段 2 上 HTTPS 时再加
     volumes:
-      - ./deploy/nginx/gateway:/etc/nginx/conf.d:ro
+      - ./deploy/nginx:/etc/nginx/conf.d:ro
     depends_on:
-      frontend:
-        condition: service_healthy
       backend:
         condition: service_healthy
     healthcheck:
@@ -556,15 +540,23 @@ volumes:
 
 ### 10.3 nginx 关键配置（E2）
 
-入口网关 `deploy/nginx/gateway/nginx.conf`（挂进入口 nginx 容器）：
+`deploy/nginx/nginx.conf`（挂进 nginx 容器，一份配置同时管静态文件与 `/api/` 反代）：
 
 ```nginx
+# Docker 内置 DNS；配合变量形式的 proxy_pass，backend 容器重建换 IP 后能自动重新解析
+resolver 127.0.0.11 valid=10s ipv6=off;
+
 server {
     listen 80;
     client_max_body_size 25m;
 
+    root /usr/share/nginx/html;
+    index index.html;
+
+    set $backend http://backend:8000;
+
     location /api/ {
-        proxy_pass http://backend:8000;
+        proxy_pass $backend;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
@@ -572,24 +564,6 @@ server {
         proxy_buffering off;          # SSE 必须关，否则打字机效果会消失
         proxy_read_timeout 3600s;
     }
-
-    location / {
-        proxy_pass http://frontend:80;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-}
-```
-
-前端静态站 `deploy/nginx/frontend/nginx.conf`（挂进 frontend 容器，只做静态托管，不反代）：
-
-```nginx
-server {
-    listen 80;
-    root /usr/share/nginx/html;
-    index index.html;
 
     location /assets/ {
         expires 30d;
@@ -607,17 +581,18 @@ server {
 }
 ```
 
+注意 `proxy_pass` 用了变量 + `resolver`：如果写成 `proxy_pass http://backend:8000;`，nginx 只在启动时解析一次服务名，单独重建 backend 容器换 IP 后会 502 到 nginx 重启；变量写法按 `valid=10s` 重新解析，重建容器后自动恢复。
+
 ### 10.4 镜像与配置（E3–E5）
 
 - backend 镜像：`backend/Dockerfile`，`python:3.13.18-slim` + `uv:0.14.0` 多阶段（见 §8）。
-- frontend 镜像：`frontend/Dockerfile`，`node:22.24-alpine` 构建 `dist/` → 拷进 `nginx:1.31.11-alpine`，只 `EXPOSE 80`；静态站配置由 compose 只读挂载 `deploy/nginx/frontend` 目录（E3）。
-- 入口 nginx：直接用官方 `nginx:1.31.11-alpine`，只读挂载 `deploy/nginx/gateway` 目录；不把前端产物打进网关镜像。
+- frontend 镜像：`frontend/Dockerfile`，`node:22.24-alpine` 构建 `dist/` → 拷进 `nginx:1.31.11-alpine`；nginx 配置由 compose 只读挂载整个 `deploy/nginx` 目录（E3）。
 - `.env` 用 `env_file` 注入，不进镜像（E4）。
 - 本地访问 `http://localhost`，不做 HTTPS；阶段 2 上线再加 443 端口映射与证书（E5）。
 
 ### 10.5 启动顺序（C7）
 
-postgres 健康检查通过 → backend 启动脚本先 `alembic upgrade head` 再起 uvicorn（已写进 §8 的 CMD）→ frontend 健康检查通过 → 入口 nginx 依赖 frontend 与 backend 都健康后启动。
+postgres 健康检查通过 → backend 启动脚本先 `alembic upgrade head` 再起 uvicorn（已写进 §8 的 CMD）→ nginx 依赖 backend 健康后启动。
 
 ## 11. 测试与代码质量
 

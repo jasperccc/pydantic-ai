@@ -11,7 +11,7 @@
 - `docs/frontend.md` —— 界面规范 + 前端目录结构与状态规则（tokens、组件、交互、动效、质量门禁）—— **写任何前端代码前必读**
 - `docs/decisions.md` —— 唯一决策记录；不要擅自违反，要改先改这里并记变更
 - `docs/archive/` —— 旧版文档备份，不要参考
-- `deploy/` —— 只放 nginx 配置：`nginx/gateway/nginx.conf`（入口网关：`/` → `frontend:80`、`/api/` → `backend:8000`）、`nginx/frontend/nginx.conf`（前端静态站），compose 分别只读挂载进对应容器；`Dockerfile` 仍在 `backend/`、`frontend/` 各自目录里
+- `deploy/` —— 只放 `nginx/nginx.conf`（compose 只读挂载整个目录进 nginx 容器：托管 `dist/` + 反代 `/api/` 到 `backend:8000`）；`Dockerfile` 仍在 `backend/`、`frontend/` 各自目录里
 
 ## 硬性规则
 
@@ -39,6 +39,6 @@ cd frontend && npm ci
 cd frontend && npm run build                 # 类型检查 + 产物构建
 cd frontend && npm test                      # vitest（lib/ 纯函数）
 
-# 本地访问统一走入口 nginx（唯一对外 80；/ → frontend:80，/api/ → backend:8000，都在 Docker 内网）
+# 本地访问统一走 nginx（唯一对外 80；静态 dist 直接由它托管，/api/ 反代到 Docker 内网 backend:8000）
 docker compose up -d --build                 # http://localhost
 ```
