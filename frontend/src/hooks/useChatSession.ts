@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
+import { chatFetch } from '@/api/client'
 import { chatUrl } from '@/api/conversations'
 import { queryKeys } from '@/queries/keys'
 
@@ -13,7 +14,7 @@ export function useChatSession(conversationId: string, initialMessages: UIMessag
   const queryClient = useQueryClient()
 
   const transport = useMemo(
-    () => new DefaultChatTransport({ api: chatUrl(conversationId) }),
+    () => new DefaultChatTransport({ api: chatUrl(conversationId), fetch: chatFetch }),
     [conversationId],
   )
 

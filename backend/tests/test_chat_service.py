@@ -1,13 +1,30 @@
 import uuid
+from decimal import Decimal
 
 import pytest
 
-from app.core.exceptions import ConversationBusy, ConversationNotFound, RunStartFailed
+from app.core.exceptions import (
+    BudgetExhausted,
+    ConversationBusy,
+    ConversationNotFound,
+    RunStartFailed,
+)
 from app.locks import ConversationLocks
 from app.services.chat_service import ChatService
 from tests.fakes import FakeAgents, FakeConversationRepo, FakeHistory
 
 USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+
+class FakeBudget:
+    def __init__(
+        self, remaining: Decimal = Decimal("1.0"), budget: Decimal = Decimal("2.0")
+    ):
+        self.remaining = remaining
+        self.budget_usd = budget
+
+    async def remaining_usd(self) -> Decimal:
+        return self.remaining
 
 
 class FakeRuns:
@@ -46,20 +63,22 @@ def env():
     agents = FakeAgents()
     history = FakeHistory()
     runs = FakeRuns()
+    budget = FakeBudget()
     service = ChatService(
         conversations=conversations,
         locks=locks,
         agents=agents,
         history=history,
         runs=runs,
+        budget=budget,
         request_limit=200,
     )
-    return conversations, conversation, locks, agents, history, runs, service
+    return conversations, conversation, locks, agents, history, runs, service, budget
 
 
 @pytest.mark.asyncio
 async def test_begin_locks_conversation_and_creates_run(env):
-    _, conversation, locks, _, history, runs, service = env
+    _, conversation, locks, _, history, runs, service, _ = env
     session = await service.begin(conversation.id, USER_ID)
     assert session.conversation_id == conversation.id
     assert session.agent is not None
@@ -74,14 +93,26 @@ async def test_begin_locks_conversation_and_creates_run(env):
 
 @pytest.mark.asyncio
 async def test_begin_missing_conversation(env):
-    _, _, _, _, _, _, service = env
+    _, _, _, _, _, _, service, _ = env
     with pytest.raises(ConversationNotFound):
         await service.begin(uuid.uuid4(), USER_ID)
 
 
 @pytest.mark.asyncio
+async def test_begin_rejects_when_budget_exhausted(env):
+    _, conversation, locks, _, _, runs, service, budget = env
+    budget.remaining = Decimal("0.001")
+    with pytest.raises(BudgetExhausted) as exc_info:
+        await service.begin(conversation.id, USER_ID)
+    assert exc_info.value.status_code == 429
+    assert "今日预算不足" in exc_info.value.message
+    assert runs.started == []
+    assert str(conversation.id) not in locks._locks
+
+
+@pytest.mark.asyncio
 async def test_begin_releases_lock_and_fails_run_when_agent_fails(env):
-    _, conversation, locks, agents, _, runs, service = env
+    _, conversation, locks, agents, _, runs, service, _ = env
     agents.fail = True
     with pytest.raises(RunStartFailed):
         await service.begin(conversation.id, USER_ID)
@@ -91,7 +122,7 @@ async def test_begin_releases_lock_and_fails_run_when_agent_fails(env):
 
 @pytest.mark.asyncio
 async def test_abort_fails_run_and_releases_lock(env):
-    _, conversation, locks, _, _, runs, service = env
+    _, conversation, locks, _, _, runs, service, _ = env
     session = await service.begin(conversation.id, USER_ID)
     await service.abort(session, "boom")
     assert runs.failed == [(session.run_id, "request_error")]
@@ -100,7 +131,7 @@ async def test_abort_fails_run_and_releases_lock(env):
 
 @pytest.mark.asyncio
 async def test_wrap_stream_releases_lock_after_normal_end(env):
-    _, conversation, locks, _, _, runs, service = env
+    _, conversation, locks, _, _, runs, service, _ = env
     session = await service.begin(conversation.id, USER_ID)
 
     async def source():
@@ -115,7 +146,7 @@ async def test_wrap_stream_releases_lock_after_normal_end(env):
 
 @pytest.mark.asyncio
 async def test_wrap_stream_marks_failure_on_error(env):
-    _, conversation, locks, _, _, runs, service = env
+    _, conversation, locks, _, _, runs, service, _ = env
     session = await service.begin(conversation.id, USER_ID)
 
     async def broken():

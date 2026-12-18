@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.registry import AgentRegistry
 from app.core.config import settings
 from app.dependencies.database import get_db
+from app.harness.budget import DailyBudget
 from app.harness.store import HarnessConversationHistory
 from app.locks import ConversationLocks
 from app.repositories.conversation_repository import ConversationRepository
@@ -36,6 +37,10 @@ def get_agents(request: Request) -> AgentRegistry:
 
 def get_run_service(request: Request) -> RunService:
     return request.app.state.run_service
+
+
+def get_budget(request: Request) -> DailyBudget:
+    return request.app.state.budget
 
 
 def get_conversation_service(
@@ -74,6 +79,7 @@ def get_chat_service(
     agents: AgentRegistry = Depends(get_agents),
     history: HarnessConversationHistory = Depends(get_history),
     runs: RunService = Depends(get_run_service),
+    budget: DailyBudget = Depends(get_budget),
 ) -> ChatService:
     return ChatService(
         conversations=ConversationRepository(db),
@@ -81,5 +87,7 @@ def get_chat_service(
         agents=agents,
         history=history,
         runs=runs,
+        budget=budget,
         request_limit=settings.request_limit,
+        min_run_budget_usd=settings.min_run_budget_usd,
     )

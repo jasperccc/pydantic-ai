@@ -15,6 +15,7 @@ class ErrorCode(StrEnum):
     INVALID_PATH = "invalid_path"
     RUN_START_FAILED = "run_start_failed"
     LOCAL_USER_MISSING = "local_user_missing"
+    BUDGET_EXHAUSTED = "budget_exhausted"
 
 
 class AppError(Exception):
@@ -78,4 +79,14 @@ class LocalUserMissing(AppError):
     def __init__(self) -> None:
         super().__init__(
             ErrorCode.LOCAL_USER_MISSING, "本地用户不存在，请先运行数据库迁移", 500
+        )
+
+
+class BudgetExhausted(AppError):
+    def __init__(self, budget_usd: float, remaining_usd: float) -> None:
+        super().__init__(
+            ErrorCode.BUDGET_EXHAUSTED,
+            f"今日预算不足（上限 ${budget_usd:.2f}，剩余 ${remaining_usd:.3f}），"
+            "请明天再试或调高 DAILY_BUDGET_USD",
+            429,
         )

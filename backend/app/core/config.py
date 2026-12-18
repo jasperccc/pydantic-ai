@@ -21,6 +21,10 @@ class Settings(BaseSettings):
 
     request_limit: int = 200
     daily_budget_usd: float = 2.0
+    # 剩余预算低于这个数就不开新 run（不够跑一轮，开了也会立刻撞上限）
+    min_run_budget_usd: float = 0.01
+    # 每日预算收尾预留：还剩这么多时就让模型总结收尾，留给最后一次答复
+    budget_reserve_usd: float = 0.01
     max_upload_mb: int = 20
     max_files_per_conversation: int = 10
     max_total_upload_mb: int = 200

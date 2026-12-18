@@ -36,3 +36,25 @@ export function errorMessage(error: unknown, fallback = '请求失败，请稍�
   if (error instanceof Error && error.message) return error.message
   return fallback
 }
+
+/**
+ * 给 AI SDK 的聊天传输用：非 2xx 时把后端的 {"code","message"} 解析成可读的 Error，
+ * 而不是把整段 JSON 原样显示在错误条里（会话忙、预算不足等错误都走这里）。
+ */
+export async function chatFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  let res: Response
+  try {
+    res = await fetch(input, init)
+  } catch {
+    throw new Error('无法连接到服务，请确认后端已启动')
+  }
+  if (res.ok) return res
+  let message = `请求失败，请稍后重试（${res.status}）`
+  try {
+    const data = (await res.clone().json()) as { message?: unknown }
+    if (typeof data?.message === 'string' && data.message) message = data.message
+  } catch {
+    /* 非 JSON 响应保持默认文案 */
+  }
+  throw new Error(message)
+}

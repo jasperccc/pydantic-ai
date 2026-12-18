@@ -5,10 +5,17 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from app.agents.registry import AgentRegistry
-from app.core.exceptions import AppError, ConversationNotFound, RunStartFailed
+from app.core.exceptions import (
+    AppError,
+    BudgetExhausted,
+    ConversationNotFound,
+    RunStartFailed,
+)
+from app.harness.budget import DailyBudget
 from app.harness.store import HarnessConversationHistory
 from app.locks import ConversationLocks
 from app.repositories.conversation_repository import ConversationRepository
@@ -42,14 +49,18 @@ class ChatService:
         agents: AgentRegistry,
         history: HarnessConversationHistory,
         runs: RunService,
+        budget: DailyBudget,
         request_limit: int,
+        min_run_budget_usd: float = 0.01,
     ) -> None:
         self._conversations = conversations
         self._locks = locks
         self._agents = agents
         self._history = history
         self._runs = runs
+        self._budget = budget
         self._request_limit = request_limit
+        self._min_run_budget = Decimal(str(min_run_budget_usd))
 
     @property
     def request_limit(self) -> int:
@@ -63,6 +74,9 @@ class ChatService:
         await self._locks.acquire(cid)  # 忙时抛 ConversationBusy
         run_id: uuid.UUID | None = None
         try:
+            remaining = await self._budget.remaining_usd()
+            if remaining < self._min_run_budget:
+                raise BudgetExhausted(float(self._budget.budget_usd), float(remaining))
             run_id = await self._runs.start(
                 conversation_id, user_id, conversation.model
             )

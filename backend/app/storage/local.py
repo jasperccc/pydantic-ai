@@ -11,6 +11,9 @@ from app.core.exceptions import FileMissing, InvalidPath
 from app.utils.files import MAX_OUTPUT_BYTES
 
 _ID_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
+# 不算交付产物的目录/后缀：隐藏文件、Python 字节码缓存等
+_IGNORED_DIRS = frozenset({"__pycache__"})
+_IGNORED_SUFFIXES = frozenset({".pyc", ".pyo"})
 
 
 @dataclass(frozen=True)
@@ -64,7 +67,7 @@ class LocalStorage:
         return (self._conversation_dir(conversation_id) / "inputs" / filename).exists()
 
     def list_outputs(self, conversation_id: str) -> list[StoredOutput]:
-        """递归扫描 outputs/，忽略隐藏文件，跳过超过单文件上限的产物。"""
+        """递归扫描 outputs/，忽略隐藏文件、缓存目录和超过单文件上限的产物。"""
         root = self._conversation_dir(conversation_id)
         outputs = root / "outputs"
         if not outputs.exists():
@@ -74,7 +77,9 @@ class LocalStorage:
             if not path.is_file():
                 continue
             rel_parts = path.relative_to(root).parts
-            if any(part.startswith(".") for part in rel_parts):
+            if any(part.startswith(".") or part in _IGNORED_DIRS for part in rel_parts):
+                continue
+            if path.suffix.lower() in _IGNORED_SUFFIXES:
                 continue
             size = path.stat().st_size
             if size > MAX_OUTPUT_BYTES:
