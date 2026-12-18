@@ -1,6 +1,6 @@
 import asyncio
 
-from app.core.exceptions import ConversationBusy
+from app.core.exceptions import ConcurrencyLimitExceeded, ConversationBusy
 
 
 class ConversationLocks:
@@ -36,3 +36,35 @@ class ConversationLocks:
     def is_locked(self, conversation_id: str) -> bool:
         lock = self._locks.get(conversation_id)
         return lock is not None and lock.locked()
+
+
+class UserRunLimiter:
+    """进程内每用户并发运行上限：同一用户同时最多 max_runs 个 run。阶段 3 多实例时换 Redis/DB 计数。"""
+
+    def __init__(self, max_runs: int = 3) -> None:
+        self._max_runs = max_runs
+        self._active: dict[str, set[str]] = {}
+
+    @property
+    def max_runs(self) -> int:
+        return self._max_runs
+
+    def acquire(self, user_id: str, token: str) -> None:
+        """占用一个运行名额；token 用会话 ID，重复占用同一 token 是幂等的。"""
+        tokens = self._active.setdefault(user_id, set())
+        if token in tokens:
+            return
+        if len(tokens) >= self._max_runs:
+            raise ConcurrencyLimitExceeded(self._max_runs)
+        tokens.add(token)
+
+    def release(self, user_id: str, token: str) -> None:
+        tokens = self._active.get(user_id)
+        if not tokens:
+            return
+        tokens.discard(token)
+        if not tokens:
+            self._active.pop(user_id, None)
+
+    def active(self, user_id: str) -> int:
+        return len(self._active.get(user_id, ()))

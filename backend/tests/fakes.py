@@ -9,6 +9,10 @@ class FakeDb:
     def __init__(self):
         self.commits = 0
         self.rollbacks = 0
+        self.added = []
+
+    def add(self, instance):
+        self.added.append(instance)
 
     async def commit(self):
         self.commits += 1
@@ -238,12 +242,36 @@ class FakeAgents:
         self.fail = fail
         self.dropped = []
         self.requested = []
+        self.remembered = []
 
-    async def get(self, conversation_id):
-        self.requested.append(conversation_id)
+    async def get(self, conversation_id, model=None):
+        self.requested.append((conversation_id, model))
         if self.fail:
             raise RuntimeError("agent build failed")
         return SimpleNamespace(name="fake-agent")
 
+    def remember(self, conversation_id, entry):
+        self.remembered.append((conversation_id, entry))
+
     def drop(self, conversation_id):
         self.dropped.append(conversation_id)
+
+
+class FakeApprovals:
+    """替代 ApprovalService：记录调用，返回简单的 DeferredToolResults。"""
+
+    def __init__(self):
+        self.superseded = []
+        self.prepared = []
+
+    async def supersede_pending(self, conversation_id):
+        self.superseded.append(conversation_id)
+
+    async def prepare_results(self, conversation_id, user_id, answers):
+        from pydantic_ai import DeferredToolResults
+
+        self.prepared.append((conversation_id, user_id, answers))
+        results = DeferredToolResults(
+            approvals={answer.tool_call_id: answer.approved for answer in answers}
+        )
+        return results, []

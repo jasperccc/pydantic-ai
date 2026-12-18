@@ -3,6 +3,17 @@ import { ArrowUp, FileText, Paperclip, Square } from 'lucide-react'
 import type { AppConfig, FileItem } from '@/api/types'
 import { formatBytes } from '@/lib/format'
 import { Spinner } from '@/components/ui/Spinner'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/Select'
+
+function modelLabel(model: string) {
+  return model.replace(/^deepseek:/, '')
+}
 
 export function Composer({
   value,
@@ -11,9 +22,14 @@ export function Composer({
   onStop,
   onUpload,
   busy,
+  blocked,
   uploading,
   config,
   inputFiles,
+  models,
+  model,
+  modelUpdating,
+  onChangeModel,
 }: {
   value: string
   onChange: (v: string) => void
@@ -21,9 +37,14 @@ export function Composer({
   onStop: () => void
   onUpload: (file: File) => void
   busy: boolean
+  blocked: boolean
   uploading: boolean
   config: AppConfig | null
   inputFiles: FileItem[]
+  models: string[]
+  model: string
+  modelUpdating: boolean
+  onChangeModel: (model: string) => void
 }) {
   const taRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -35,7 +56,8 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`
   }, [value])
 
-  const canSend = value.trim().length > 0 && !busy
+  const canSend = value.trim().length > 0 && !busy && !blocked
+  const options = models.includes(model) ? models : [model, ...models]
 
   return (
     <div className="mx-auto w-full max-w-[760px] px-6 pb-5">
@@ -70,8 +92,8 @@ export function Composer({
           aria-label="输入消息"
           className="max-h-[160px] min-h-[24px] w-full resize-none bg-transparent text-[14px] leading-6 text-text outline-none placeholder:text-text-3"
         />
-        <div className="mt-2 flex items-center justify-between">
-          <div className="flex items-center gap-1">
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1">
             <input
               ref={fileRef}
               type="file"
@@ -93,28 +115,53 @@ export function Composer({
             >
               {uploading ? <Spinner size={16} /> : <Paperclip size={16} />}
             </button>
-            <span className="ml-1 hidden text-[12px] text-text-3 sm:inline">Enter 发送 · Shift+Enter 换行</span>
+            <span className="ml-1 hidden truncate text-[12px] text-text-3 sm:inline">
+              {blocked ? '有操作等待确认，处理后可继续发送' : 'Enter 发送 · Shift+Enter 换行'}
+            </span>
           </div>
-          {busy ? (
-            <button
-              type="button"
-              onClick={onStop}
-              aria-label="停止生成"
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-bg text-text transition-colors duration-150 hover:bg-surface-2"
-            >
-              <Square size={12} className="fill-current" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onSubmit}
-              disabled={!canSend}
-              aria-label="发送"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-text text-bg transition-opacity duration-150 hover:opacity-90 disabled:opacity-25"
-            >
-              <ArrowUp size={16} />
-            </button>
-          )}
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Select value={model} onValueChange={onChangeModel} disabled={modelUpdating || options.length <= 1}>
+              <SelectTrigger aria-label="选择模型" title="选择模型" className="h-8 max-w-[190px] font-mono">
+                {modelUpdating ? (
+                  <span className="flex items-center gap-1.5">
+                    <Spinner size={12} />
+                    {modelLabel(model)}
+                  </span>
+                ) : (
+                  <SelectValue />
+                )}
+              </SelectTrigger>
+              <SelectContent>
+                {options.map((m) => (
+                  <SelectItem key={m} value={m} className="font-mono">
+                    {modelLabel(m)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            {busy ? (
+              <button
+                type="button"
+                onClick={onStop}
+                aria-label="停止生成"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-bg text-text transition-colors duration-150 hover:bg-surface-2"
+              >
+                <Square size={12} className="fill-current" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onSubmit}
+                disabled={!canSend}
+                aria-label="发送"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-text text-bg transition-opacity duration-150 hover:opacity-90 disabled:opacity-25"
+              >
+                <ArrowUp size={16} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
       <p className="mt-2 text-center text-[12px] text-text-3">

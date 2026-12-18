@@ -1,37 +1,30 @@
-import { useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useChat } from '@ai-sdk/react'
-import { DefaultChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
-import { chatFetch } from '@/api/client'
-import { chatUrl } from '@/api/conversations'
+import type { UIMessage } from 'ai'
 import { queryKeys } from '@/queries/keys'
+import { dropChat, getOrCreateChat } from './chatStore'
 
 /**
  * 单个会话的流式对话状态。消息列表由 useChat 持有，不放进 Query 缓存；
- * 一轮结束后只刷新会话列表、会话详情和文件列表。
+ * Chat 实例存在模块级 chatStore 里，切走会话不会中断正在进行的生成。
  */
 export function useChatSession(conversationId: string, initialMessages: UIMessage[]) {
   const queryClient = useQueryClient()
 
-  const transport = useMemo(
-    () => new DefaultChatTransport({ api: chatUrl(conversationId), fetch: chatFetch }),
-    [conversationId],
+  const chat = useMemo(
+    () => getOrCreateChat(conversationId, initialMessages, queryClient),
+    [conversationId, initialMessages, queryClient],
   )
 
-  const chat = useChat<UIMessage>({
-    id: conversationId,
-    messages: initialMessages,
-    transport,
-    experimental_throttle: 50,
-    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
-    onFinish: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.conversation(conversationId) })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.files(conversationId) })
-    },
-  })
+  const result = useChat<UIMessage>({ chat, experimental_throttle: 50 })
+  const busy = result.status === 'submitted' || result.status === 'streaming'
 
-  const busy = chat.status === 'submitted' || chat.status === 'streaming'
+  /** 丢掉本地对话状态并重新拉取服务端消息（审批失效等场景用）。 */
+  const reload = useCallback(async () => {
+    dropChat(conversationId)
+    await queryClient.invalidateQueries({ queryKey: queryKeys.messages(conversationId) })
+  }, [conversationId, queryClient])
 
-  return { ...chat, busy }
+  return { ...result, busy, reload }
 }

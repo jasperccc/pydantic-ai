@@ -1,4 +1,5 @@
 import { Code2, FileSpreadsheet, Globe } from 'lucide-react'
+import { Logo } from '@/components/ui/Logo'
 
 const SUGGESTIONS = [
   {
@@ -24,9 +25,7 @@ const SUGGESTIONS = [
 export function EmptyState({ onPick }: { onPick: (prompt: string) => void }) {
   return (
     <div className="mx-auto flex h-full w-full max-w-[720px] flex-col items-center justify-center px-6 pb-10">
-      <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-text text-[15px] font-medium text-bg">
-        工
-      </div>
+      <Logo size={40} />
       <h1 className="mt-4 text-[20px] font-medium tracking-[-0.01em]">今天想做点什么？</h1>
       <p className="mt-1.5 max-w-[440px] text-center text-[14px] text-text-2">
         上传文件或直接描述任务，Agent 会在工作区里动手完成，并把产物放到右侧。

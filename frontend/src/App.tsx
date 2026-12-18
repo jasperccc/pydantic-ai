@@ -2,8 +2,8 @@ import { useEffect } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Toaster } from 'sonner'
 import { ApiError, errorMessage } from '@/api/client'
-import { queryKeys } from '@/queries/keys'
-import { useMe } from '@/queries/useAuth'
+import { resetSessionCache, useMe } from '@/queries/useAuth'
+import { useTheme } from '@/hooks/useTheme'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { AppShell } from '@/components/layout/AppShell'
 import { AuthPage } from '@/components/auth/AuthPage'
@@ -22,14 +22,11 @@ const queryClient = new QueryClient({
   },
 })
 
-function AuthGate() {
+function AuthGate({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onToggleTheme: () => void }) {
   const meQuery = useMe()
 
   useEffect(() => {
-    const handleUnauthorized = () => {
-      queryClient.clear()
-      queryClient.setQueryData(queryKeys.me, null)
-    }
+    const handleUnauthorized = () => resetSessionCache(queryClient, null)
     window.addEventListener('wb:unauthorized', handleUnauthorized)
     return () => window.removeEventListener('wb:unauthorized', handleUnauthorized)
   }, [])
@@ -55,15 +52,16 @@ function AuthGate() {
     )
   }
 
-  if (!meQuery.data) return <AuthPage />
-  return <AppShell user={meQuery.data} />
+  if (!meQuery.data) return <AuthPage theme={theme} onToggleTheme={onToggleTheme} />
+  return <AppShell user={meQuery.data} theme={theme} onToggleTheme={onToggleTheme} />
 }
 
 export default function App() {
+  const { theme, toggleTheme } = useTheme()
   return (
     <QueryClientProvider client={queryClient}>
       <ErrorBoundary>
-        <AuthGate />
+        <AuthGate theme={theme} onToggleTheme={toggleTheme} />
       </ErrorBoundary>
       <Toaster position="top-center" toastOptions={{ style: { fontSize: '13px' } }} />
     </QueryClientProvider>

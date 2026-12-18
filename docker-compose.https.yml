@@ -1,0 +1,12 @@
+# HTTPS 覆盖配置：docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
+# 前置：证书放到 deploy/https/certs/fullchain.pem 与 privkey.pem，并把 .env 的 COOKIE_SECURE 设为 true。
+services:
+  nginx:
+    ports:
+      - "443:443"
+    volumes:
+      # 覆盖基础 compose 里挂载的 deploy/nginx/nginx.conf（nginx.conf 同名文件挂载优先）
+      - ./deploy/https/nginx.conf:/etc/nginx/conf.d/nginx.conf:ro
+      - ./deploy/https/certs:/etc/nginx/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-check-certificate -qO- https://127.0.0.1/api/health >/dev/null 2>&1 || exit 1"]

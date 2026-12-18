@@ -20,6 +20,7 @@ async def health(db: AsyncSession = Depends(get_db)):
 async def app_config():
     return AppConfigOut(
         default_model=settings.default_model,
+        models=settings.model_options,
         max_upload_mb=settings.max_upload_mb,
         max_files_per_conversation=settings.max_files_per_conversation,
         max_total_upload_mb=settings.max_total_upload_mb,

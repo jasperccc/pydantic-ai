@@ -39,9 +39,20 @@ export interface FileItem {
 
 export interface AppConfig {
   default_model: string
+  models: string[]
   max_upload_mb: number
   max_files_per_conversation: number
   max_total_upload_mb: number
   allowed_extensions: string[]
   daily_budget_usd: number
+}
+
+export interface PendingApproval {
+  tool_call_id: string
+  tool_name: string
+  subject: string
+  reason: string
+  status: string
+  expires_at: string
+  seconds_left: number
 }

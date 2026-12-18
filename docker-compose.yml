@@ -77,7 +77,7 @@ services:
     restart: unless-stopped
     ports:
       # 只有 nginx 对外暴露端口；backend / postgres 只在 Docker 内网可达
-      # 阶段 2 上 HTTPS 时再加 "443:443" 并在 deploy/nginx/nginx.conf 里启用 443 server
+      # 上 HTTPS 用 docker-compose.https.yml 覆盖（加 443:443、换证书与配置）
       - "80:80"
     volumes:
       # 挂整个目录而不是单个文件：避免宿主机编辑器替换文件导致容器内挂载失效

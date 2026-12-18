@@ -2,9 +2,11 @@ import { useMemo } from 'react'
 import { LogOut, PanelLeftClose, Plus, Trash2 } from 'lucide-react'
 import type { Conversation, User } from '@/api/types'
 import { cn } from '@/lib/utils'
+import { APP_NAME } from '@/lib/brand'
 import { dayGroup } from '@/lib/format'
 import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
+import { Logo } from '@/components/ui/Logo'
 
 const GROUPS = ['今天', '昨天', '更早'] as const
 
@@ -40,10 +42,8 @@ export function Sidebar({
   return (
     <aside className="flex h-full w-[260px] shrink-0 flex-col border-r border-border bg-surface">
       <div className="flex h-12 items-center gap-2 px-3">
-        <div className="flex h-6 w-6 items-center justify-center rounded-md bg-text text-[12px] font-medium text-bg">
-          工
-        </div>
-        <span className="text-[14px] font-medium tracking-[-0.01em]">工作台</span>
+        <Logo size={24} />
+        <span className="text-[14px] font-medium tracking-[-0.01em]">{APP_NAME}</span>
         <IconButton
           label="收起会话列表"
           onClick={onCollapse}
@@ -96,7 +96,7 @@ export function Sidebar({
                           e.stopPropagation()
                           onDelete(c)
                         }}
-                        className="absolute right-1.5 top-1/2 h-6 w-6 -translate-y-1/2 rounded-md text-text-3 opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-bg hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
+                        className="absolute right-1.5 top-1/2 h-6 w-6 -translate-y-1/2 rounded-md text-text-3 opacity-100 transition-[opacity,background-color,color] duration-150 hover:bg-bg hover:text-danger focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
                       >
                         <Trash2 size={13} />
                       </IconButton>

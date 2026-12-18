@@ -11,3 +11,5 @@ frontend/dist/
 data/
 .pydantic-ai-harness/
 *.egg-info/
+backups/
+deploy/https/certs/

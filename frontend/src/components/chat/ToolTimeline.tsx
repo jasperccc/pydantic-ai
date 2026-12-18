@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import { Ban, Check, ChevronRight, CircleAlert, Loader2, ShieldAlert, X } from 'lucide-react'
+import type { PendingApproval } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { getToolName, summarizeTool, type AnyPart } from '@/lib/parts'
-import { ApprovalCard } from './ApprovalCard'
+import { ApprovalCard, type ApprovalDecision } from './ApprovalCard'
 import { ToolBody } from './toolRenderers'
+
+type OnApproval = (id: string, decision: ApprovalDecision) => Promise<void> | void
 
 function StatusIcon({ state, approved }: { state: string; approved?: boolean }) {
   if (state === 'input-streaming' || state === 'input-available') {
@@ -19,13 +22,26 @@ function StatusIcon({ state, approved }: { state: string; approved?: boolean }) 
   return <span className="h-1.5 w-1.5 rounded-full bg-text-3" />
 }
 
-function ToolItem({ part, onApproval }: { part: AnyPart; onApproval: (id: string, approved: boolean) => void }) {
+function ToolItem({
+  part,
+  onApproval,
+  approvalMeta,
+  approvalMetaStatus,
+  onReloadConversation,
+}: {
+  part: AnyPart
+  onApproval: OnApproval
+  approvalMeta?: Map<string, PendingApproval>
+  approvalMetaStatus?: 'loading' | 'ready' | 'error'
+  onReloadConversation?: () => void
+}) {
   const [open, setOpen] = useState(false)
   const name = getToolName(part)
   const state = String(part.state || '')
   const approval = part.approval as { id: string; approved?: boolean } | undefined
   const needsApproval = state === 'approval-requested' && !!approval?.id
   const summary = summarizeTool(name, part.input)
+  const meta = approvalMeta?.get(String(part.toolCallId ?? approval?.id ?? ''))
 
   return (
     <div className="relative pl-6">
@@ -49,7 +65,15 @@ function ToolItem({ part, onApproval }: { part: AnyPart; onApproval: (id: string
       </button>
 
       {needsApproval && (
-        <ApprovalCard toolName={name} input={part.input} approvalId={approval!.id} onRespond={onApproval} />
+        <ApprovalCard
+          toolName={name}
+          input={part.input}
+          approvalId={approval!.id}
+          meta={meta}
+          metaStatus={approvalMetaStatus}
+          onReload={onReloadConversation}
+          onRespond={onApproval}
+        />
       )}
       {state === 'approval-responded' && (
         <div className="my-1 text-[12.5px] text-text-2">{approval?.approved ? '已批准，等待执行…' : '已拒绝执行'}</div>
@@ -63,16 +87,29 @@ function ToolItem({ part, onApproval }: { part: AnyPart; onApproval: (id: string
 export function ToolTimeline({
   parts,
   onApproval,
+  approvalMeta,
+  approvalMetaStatus,
+  onReloadConversation,
 }: {
   parts: AnyPart[]
-  onApproval: (id: string, approved: boolean) => void
+  onApproval: OnApproval
+  approvalMeta?: Map<string, PendingApproval>
+  approvalMetaStatus?: 'loading' | 'ready' | 'error'
+  onReloadConversation?: () => void
 }) {
   return (
     <div className="relative my-2">
       {parts.length > 1 && <span className="absolute bottom-3 left-[7px] top-3 w-px bg-border" aria-hidden />}
       <div className="flex flex-col gap-0.5">
         {parts.map((part, i) => (
-          <ToolItem key={`${part.toolCallId ?? 'tool'}-${i}`} part={part} onApproval={onApproval} />
+          <ToolItem
+            key={`${part.toolCallId ?? 'tool'}-${i}`}
+            part={part}
+            onApproval={onApproval}
+            approvalMeta={approvalMeta}
+            approvalMetaStatus={approvalMetaStatus}
+            onReloadConversation={onReloadConversation}
+          />
         ))}
       </div>
     </div>

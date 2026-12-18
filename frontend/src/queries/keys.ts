@@ -6,4 +6,5 @@ export const queryKeys = {
   messages: (id: string) => ['messages', id] as const,
   files: (id: string) => ['files', id] as const,
   fileText: (fileId: string) => ['fileText', fileId] as const,
+  approvals: (id: string) => ['approvals', id] as const,
 }

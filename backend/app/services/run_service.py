@@ -8,10 +8,13 @@ from decimal import Decimal
 from pydantic_ai.messages import UserPromptPart
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.repositories.approval_repository import ApprovalRepository
+from app.repositories.audit_repository import AuditRepository
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.file_repository import FileRepository
 from app.repositories.run_repository import RunRepository
 from app.sandbox.refs import format_ref, ref_from_result
+from app.services.approval_service import deferred_from_result, record_pending
 from app.services.file_service import reconcile_outputs
 from app.storage.local import LocalStorage
 from app.utils.pricing import calculate_cost
@@ -51,9 +54,11 @@ class RunService:
         self,
         session_factory: async_sessionmaker[AsyncSession],
         storage: LocalStorage,
+        approval_timeout_minutes: int = 10,
     ) -> None:
         self._session_factory = session_factory
         self._storage = storage
+        self._approval_timeout_minutes = approval_timeout_minutes
 
     async def start(
         self, conversation_id: uuid.UUID, user_id: uuid.UUID, model: str
@@ -74,7 +79,7 @@ class RunService:
     async def complete(
         self, run_id: uuid.UUID, conversation_id: uuid.UUID, result
     ) -> None:
-        """on_complete 回调：写 runs、更新标题、对账 outputs，同一事务提交。"""
+        """on_complete 回调：写 runs、更新标题、对账 outputs、登记挂起的审批，同一事务提交。"""
         try:
             async with self._session_factory() as db:
                 runs = RunRepository(db)
@@ -110,8 +115,37 @@ class RunService:
                         # 记下本轮用的容器，下一轮 / 审批续用同一个沙箱
                         conversation.workspace_ref = format_ref(workspace_ref)
 
+                    deferred = deferred_from_result(result)
+                    if deferred is not None:
+                        await record_pending(
+                            db,
+                            conversation_id=conversation_id,
+                            user_id=run.user_id,
+                            deferred=deferred,
+                            timeout_minutes=self._approval_timeout_minutes,
+                            now=now,
+                        )
+                    else:
+                        # 本轮正常结束：之前挂起的审批已经失效
+                        await ApprovalRepository(db).supersede_pending(
+                            conversation_id, now
+                        )
+
                 await reconcile_outputs(
                     db, files, self._storage, conversation_id, run_id=run_id
+                )
+                AuditRepository(db).record(
+                    user_id=run.user_id,
+                    conversation_id=conversation_id,
+                    action="run.completed",
+                    detail={
+                        "run_id": str(run_id),
+                        "model": run.model,
+                        "steps": requests,
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens,
+                        "cost_usd": float(cost),
+                    },
                 )
                 await db.commit()
         except Exception:
@@ -143,5 +177,11 @@ class RunService:
                 int((now - run.created_at).total_seconds() * 1000)
                 if run.created_at
                 else None
+            )
+            AuditRepository(db).record(
+                user_id=run.user_id,
+                conversation_id=run.conversation_id,
+                action=f"run.{status}",
+                detail={"run_id": str(run_id), "error_code": error_code},
             )
             await db.commit()

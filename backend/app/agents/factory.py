@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from pydantic_ai import Agent, DeferredToolRequests
 from pydantic_ai.capabilities import WebFetch, WebSearch
@@ -7,18 +10,29 @@ from pydantic_ai.models.deepseek import DeepSeekChatModel
 from pydantic_ai.providers.deepseek import DeepSeekProvider
 from pydantic_ai_harness.coder import Coder
 from pydantic_ai_harness.docker_container import DockerContainer
-from pydantic_ai_harness.permissions import Permissions
 from pydantic_ai_harness.report_tool_errors import ReportToolErrors
 from pydantic_ai_harness.spend_limits import Budget, SpendLimits
 
 from app.agents.budget_wrap_up import BudgetWrapUp
+from app.agents.guardrails import (
+    build_input_guardrail,
+    build_output_guardrail,
+    build_prompt_injection_defender,
+    build_tool_guardrail,
+)
 from app.agents.instructions import SYSTEM_INSTRUCTIONS
+from app.agents.permissions import build_permissions
 from app.core.config import settings
 from app.harness.budget import DailyBudget
 
+if TYPE_CHECKING:
+    from collections.abc import MutableSet
 
-def build_model():
-    name = settings.default_model
+    from pydantic_ai_harness.permissions import RememberedApproval
+
+
+def build_model(name: str | None = None):
+    name = name or settings.default_model
     provider_name, _, model_name = name.partition(":")
     if provider_name == "deepseek":
         provider = DeepSeekProvider(
@@ -42,9 +56,14 @@ def build_spend_limits(spend_store) -> SpendLimits:
     )
 
 
-def build_agent(workspace: DockerContainer, budget: DailyBudget) -> Agent:
+def build_agent(
+    workspace: DockerContainer,
+    budget: DailyBudget,
+    remembered: MutableSet[RememberedApproval] | None = None,
+    model: str | None = None,
+) -> Agent:
     return Agent(
-        build_model(),
+        build_model(model),
         output_type=[
             str,
             DeferredToolRequests,
@@ -61,7 +80,13 @@ def build_agent(workspace: DockerContainer, budget: DailyBudget) -> Agent:
             ),
             WebSearch(local=True),
             WebFetch(local=True),
-            Permissions(mode="auto"),
+            # 权限规则：只读命令放行，危险命令/装包/联网下载/git push 走审批；remembered 存“本次会话总是允许”
+            build_permissions(remembered),
+            # 安全加固（G4）：提示词/工具结果/最终答复里的密钥脱敏，工具结果里的提示注入拦截
+            build_input_guardrail(),
+            build_output_guardrail(),
+            build_tool_guardrail(),
+            build_prompt_injection_defender(),
             # 工具抛异常（比如联网搜索超时）变成失败的工具结果交给模型换办法，不打断整轮对话
             ReportToolErrors(),
             budget.spend_limits,

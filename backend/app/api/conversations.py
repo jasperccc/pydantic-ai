@@ -5,7 +5,12 @@ from fastapi import APIRouter, Depends, Response
 from app.dependencies.auth import current_user
 from app.dependencies.services import get_conversation_service
 from app.models import User
-from app.schemas.conversation import ConversationDetail, ConversationOut, UsageSummary
+from app.schemas.conversation import (
+    ConversationDetail,
+    ConversationOut,
+    ConversationUpdate,
+    UsageSummary,
+)
 from app.services.conversation_service import ConversationService
 
 router = APIRouter(tags=["conversations"])
@@ -43,6 +48,16 @@ async def get_conversation(
         cost_usd=totals.cost_usd,
     )
     return detail
+
+
+@router.patch("/conversations/{conversation_id}", response_model=ConversationOut)
+async def update_conversation(
+    conversation_id: uuid.UUID,
+    body: ConversationUpdate,
+    user: User = Depends(current_user),
+    service: ConversationService = Depends(get_conversation_service),
+):
+    return await service.update_model(conversation_id, user.id, body.model)
 
 
 @router.get("/conversations/{conversation_id}/messages")

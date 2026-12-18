@@ -55,27 +55,36 @@ backend/
 │   ├── api/                      # 接口层：只做 HTTP
 │   │   ├── api.py                # 聚合所有 router
 │   │   ├── auth.py               # POST /api/auth/register|login|logout、GET /api/auth/me（Cookie 会话）
-│   │   ├── chat.py               # POST /api/conversations/{id}/chat（SSE）
+│   │   ├── approvals.py          # 待审批列表、标记「本次会话内总是允许」
+│   │   ├── audit.py              # GET /api/audit-logs（当前用户审计记录）
+│   │   ├── chat.py               # POST /api/conversations/{id}/chat（SSE，解析审批答复并回传 DeferredToolResults）
 │   │   ├── conversations.py      # 会话增删查 + messages
 │   │   ├── files.py              # 上传 inputs、列出/下载 outputs
 │   │   └── health.py             # /health、/config
 │   ├── dependencies/             # 依赖注入：db / 当前用户 / 各 service
 │   │   ├── database.py           # get_db（请求级 session）
 │   │   ├── auth.py               # current_user（校验 Cookie 会话）
-│   │   └── services.py           # get_auth_service / get_conversation_service / get_file_service / get_chat_service / get_sandbox
+│   │   └── services.py           # get_auth_service / get_conversation_service / get_file_service / get_approval_service / get_chat_service / get_sandbox
 │   ├── schemas/                  # HTTP 请求/响应模型
+│   │   ├── approval.py
+│   │   ├── audit.py
 │   │   ├── auth.py
 │   │   ├── conversation.py
 │   │   ├── file.py
 │   │   └── config.py
 │   ├── services/                 # 业务层：用例编排 + 事务边界（唯一 commit 的地方）
+│   │   ├── approval_reaper.py    # 定时把超时审批以 ToolDenied 回填并续跑 Agent
+│   │   ├── approval_service.py   # 待审批落库、审批答复 → DeferredToolResults、记住权限
+│   │   ├── audit_service.py      # 审计日志查询
 │   │   ├── auth_service.py       # 注册、登录、会话校验、退出（密码/会话 token 只存哈希）
 │   │   ├── chat_service.py       # 会话锁、预算预检、run 开始、沙箱 ref 校验、流包装、结束/取消
 │   │   ├── conversation_service.py
 │   │   ├── file_service.py       # 上传配额、outputs 对账（reconcile_outputs）
-│   │   ├── run_service.py        # run 状态机与落库（流式收尾用 SessionLocal 工厂）
+│   │   ├── run_service.py        # run 状态机与落库（流式收尾用 SessionLocal 工厂；记录/清理待审批）
 │   │   └── sandbox_reaper.py     # 定时回收闲置/孤儿沙箱容器（清空 workspace_ref）
 │   ├── repositories/             # 数据访问：构造拿 db，不 commit
+│   │   ├── approval_repository.py
+│   │   ├── audit_repository.py
 │   │   ├── auth_session_repository.py
 │   │   ├── user_repository.py
 │   │   ├── conversation_repository.py
@@ -83,6 +92,8 @@ backend/
 │   │   └── file_repository.py
 │   ├── models/                   # SQLAlchemy ORM 表
 │   │   ├── base.py
+│   │   ├── approval.py           # PendingApproval / RememberedPermission
+│   │   ├── audit.py              # AuditLog
 │   │   ├── user.py
 │   │   ├── auth_session.py
 │   │   ├── conversation.py
@@ -92,9 +103,11 @@ backend/
 │   │   └── session.py            # engine + SessionLocal
 │   ├── agents/
 │   │   ├── instructions.py       # 系统指令（design.md B1）
-│   │   ├── factory.py            # build_model / build_spend_limits / build_agent（capability 含 DockerContainer）
+│   │   ├── factory.py            # build_model / build_spend_limits / build_agent（capability 含 DockerContainer、Permissions、Guardrails、PromptInjectionDefender）
+│   │   ├── guardrails.py         # 输入/输出/工具结果密钥脱敏 + 提示注入检测
+│   │   ├── permissions.py        # 只读 allow 规则、危险命令中文原因、build_permissions
 │   │   ├── budget_wrap_up.py     # BudgetWrapUp（按当日剩余预算软预测触发 WrapUpAtLimits 收尾）
-│   │   └── registry.py           # AgentRegistry（按会话缓存，有上限）
+│   │   └── registry.py           # AgentRegistry（按会话缓存，有上限；记住的审批权限按会话保存）
 │   ├── sandbox/
 │   │   ├── docker.py             # DockerSandbox：DockerContainer 能力、销毁/检查/列出容器
 │   │   └── refs.py               # WorkspaceRef 与库里的 workspace_ref 文本（docker:<容器名>）互转
@@ -110,6 +123,8 @@ backend/
 │       ├── passwords.py          # scrypt 密码哈希与校验
 │       ├── tokens.py             # 会话 token 生成与 SHA-256
 │       ├── pricing.py            # usage → 美元成本
+│       ├── scan.py               # 上传文本文件的提示注入/隐藏字符扫描（ArtifactScanner）
+│       ├── signing.py            # 短时效下载链接 HMAC 签名与校验
 │       └── title.py              # 首条消息生成标题
 └── tests/                        # 纯函数 / service（假实现）/ 外部能力 / 分层约束测试
 ```
@@ -120,11 +135,15 @@ backend/
 
 ```
 浏览器 POST /api/conversations/{id}/chat
-  → api/chat.py：认证（Cookie 会话校验，未登录 401）→ chat_service.begin() 校验会话归属、加锁、查剩余预算（不足抛 429）、建 run、取 Agent
-  → VercelAIAdapter.dispatch_request(..., workspace=ref)：加载会话历史、运行 Agent、转成 SSE
-      → Agent（Coder + DockerContainer 等能力）在每会话沙箱容器里调工具（工作区目录挂到容器 /workspace）
+  → api/chat.py：认证（Cookie 会话校验，未登录 401）→ 解析请求体中的审批答复（approval-responded）
+  → chat_service.begin() 校验会话归属、加锁、查剩余预算（不足抛 429）、建 run、取 Agent
+  → chat_service.prepare_approvals()：审批答复落库并转成带审批人 metadata 的 DeferredToolResults（无答复则清掉该会话旧待审批）
+  → VercelAIAdapter.dispatch_request(..., workspace=ref, deferred_tool_results=...)：加载会话历史、运行 Agent、转成 SSE
+      → Agent（Coder + DockerContainer + Permissions 等能力）在每会话沙箱容器里调工具（工作区目录挂到容器 /workspace）
+      → 危险命令触发审批：run 以 DeferredToolRequests 结束，RunService 把待审批写入 pending_approvals（10 分钟过期）
       → on_complete 回调：写 runs 表（tokens/成本/耗时）→ 回写 conversations.workspace_ref → 扫描 outputs/ 登记 files 表
   → SSE 流回到浏览器
+  → 后台 ApprovalReaper 每 30 秒扫描过期审批：以 ToolDenied 回填并续跑 Agent 收尾
 ```
 
 `app/main.py` 骨架：
@@ -208,8 +227,8 @@ async def chat(
 |---|---|---|
 | C1 | 错误格式 | REST 统一返回 `{"code": "...", "message": "..."}` + HTTP 状态码；SSE 流内错误走协议错误块 |
 | C2 | 新建会话时机 | 点"新建会话"立刻建空会话拿到 UUID；发首条消息后自动改标题；空会话可删 |
-| C3 | 文件上传规则 | 白名单 pdf / csv / xlsx / txt / md / png / jpg；单文件 ≤20MB；每会话 ≤10 个、累计 ≤200MB；存 `inputs/文件名`，重名加 `-2`；上传即登记 files 表 |
-| C4 | 同一会话并发 | 同时只允许一个 run：前端发送中禁用输入，后端内存锁兜底（单进程）；阶段 2 换 Redis/数据库锁 |
+| C3 | 文件上传规则 | 白名单 pdf / csv / xlsx / txt / md / png / jpg；单文件 ≤20MB；每会话 ≤10 个、累计 ≤200MB；二进制文件校验文件头（pdf/png/jpg/xlsx），txt/md/csv 用 `ArtifactScanner` 扫描提示注入/凭证外泄/隐藏字符，命中直接 400；存 `inputs/文件名`，重名加 `-2`；上传即登记 files 表 |
+| C4 | 同一会话并发 | 同时只允许一个 run：前端发送中禁用输入，后端内存锁兜底（单进程）；阶段 3 多实例时换 Redis/数据库锁。另按用户限制同时运行的会话数（`UserRunLimiter`，默认 `MAX_CONCURRENT_RUNS_PER_USER=3`，超出 429 `concurrency_limit`） |
 | C5 | 阶段 1 的"停止" | 断开连接；runs 表标记 `cancelled`；本轮历史不保存，用户可重发 |
 
 > C6 成本记录见 design.md §8；C7 启动顺序见本文 §10.5。
@@ -223,19 +242,25 @@ async def chat(
 | `DEEPSEEK_API_KEY` | `sk-...` | 模型 key，只留在后端 |
 | `DATABASE_URL` | `postgresql+asyncpg://app:app@postgres:5432/workbench` | 数据库连接（Harness 的 asyncpg DSN 由它去掉 `+asyncpg` 得到） |
 | `DEFAULT_MODEL` | `deepseek:deepseek-v4-pro` | 默认模型 |
+| `AVAILABLE_MODELS` | `deepseek:deepseek-v4-pro,deepseek:deepseek-flash` | 前端可选的模型列表（逗号分隔；默认模型不在其中会自动补到最前） |
 | `REQUEST_LIMIT` | `200` | 单次运行最多请求模型的次数（别用默认 50） |
 | `DAILY_BUDGET_USD` | `2.0` | 每用户每日预算 |
 | `MIN_RUN_BUDGET_USD` | `0.01` | 当日剩余预算低于此值时不建新 run，直接返回 429 `budget_exhausted` |
 | `BUDGET_RESERVE_USD` | `0.01` | 预算收尾预留：预计花费超过「剩余预算 - 预留」时让模型总结收尾 |
 | `WORKSPACE_ROOT` | `/data/workspaces` | 工作区根目录（每会话一个子目录，`inputs/` 与 `outputs/`） |
 | `MAX_UPLOAD_MB` | `20` | 上传大小上限 |
+| `MAX_CONCURRENT_RUNS_PER_USER` | `3` | 每用户同时运行的会话上限（进程内计数，超出 429 `concurrency_limit`） |
 | `SESSION_TTL_DAYS` | `30` | 登录会话有效天数 |
 | `COOKIE_SECURE` | `false` | Cookie 是否只走 HTTPS（上线后设 `true`） |
+| `DOWNLOAD_URL_SECRET` | 留空 | 短时效下载链接 HMAC 密钥；留空时启动随机生成（重启后旧链接失效） |
+| `DOWNLOAD_URL_TTL_SECONDS` | `300` | 签名下载链接有效秒数 |
 | `SANDBOX_IMAGE` | `workbench-sandbox:local` | 每会话沙箱镜像（由 `sandbox/Dockerfile` 构建） |
 | `SANDBOX_WORKSPACE_VOLUME` | `pydantic-ai_workspaces` | 工作区命名卷名（compose 设置）；留空时改为 bind mount `WORKSPACE_ROOT/<会话 ID>`（本机直接跑 backend） |
 | `SANDBOX_ALLOW_INTERNET` | `false` | 沙箱是否联网（false 时 `--network none`，D15） |
 | `SANDBOX_MEMORY` / `SANDBOX_CPUS` / `SANDBOX_PIDS_LIMIT` | `2g` / `1` / `512` | 沙箱容器资源限额 |
 | `SANDBOX_IDLE_MINUTES` / `SANDBOX_REAP_INTERVAL_SECONDS` | `30` / `300` | 闲置多久回收容器；回收任务运行间隔 |
+| `APPROVAL_TIMEOUT_MINUTES` | `10` | 审批多久无人响应自动拒绝（超时回填 `ToolDenied` 并续跑） |
+| `APPROVAL_REAP_INTERVAL_SECONDS` | `30` | 后台扫描过期审批的间隔 |
 
 规则：`.env` 权限 600、进 `.gitignore`、不进镜像、不打印日志、代码里不出现 key（G2）。
 
@@ -253,7 +278,7 @@ dependencies = [
     "alembic",
     "python-multipart",
     "pydantic-ai-slim[openai,ui]",                       # openai 包同时支撑 DeepSeek 兼容接口；ui 提供 VercelAIAdapter
-    "pydantic-ai-harness[coder,researcher,skills,cli]",  # 锁版本（0.82.x）
+    "pydantic-ai-harness[coder,researcher,skills,cli,prompt-injection-defender]",  # 锁版本（0.82.x）；提示注入防护额外依赖 stackone-defender
     "logfire",
     # B4：给 Agent 干活用的常用库
     "pandas", "matplotlib", "openpyxl", "python-docx", "pypdf", "beautifulsoup4", "requests",
@@ -382,26 +407,42 @@ CREATE TABLE auth_sessions (
 );
 CREATE INDEX idx_auth_sessions_user ON auth_sessions (user_id);
 
-CREATE TABLE approvals (
+-- 待审批（迁移 0003）：审批挂起时写一行，批准/拒绝/超时/被新审批取代后更新状态
+CREATE TABLE pending_approvals (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-    run_id          uuid REFERENCES runs(id) ON DELETE SET NULL,
+    user_id         uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     tool_call_id    text NOT NULL,
     tool_name       text NOT NULL,
-    tool_args       jsonb NOT NULL DEFAULT '{}'::jsonb,
-    decision        text NOT NULL CHECK (decision IN ('approved', 'denied', 'expired')),
-    decided_by      uuid REFERENCES users(id) ON DELETE SET NULL,
+    subject         text NOT NULL,                 -- 命令文本 / 路径 / 参数摘要
+    reason          text NOT NULL,
+    status          text NOT NULL CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'superseded')),
+    remember        boolean NOT NULL DEFAULT false, -- 用户是否点了「本次会话内总是允许」
+    expires_at      timestamptz NOT NULL,
     decided_at      timestamptz,
     created_at      timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (tool_call_id)
+    UNIQUE (conversation_id, tool_call_id)
 );
-CREATE INDEX idx_approvals_conversation ON approvals (conversation_id, created_at DESC);
+CREATE INDEX idx_pending_approvals_conversation ON pending_approvals (conversation_id, status);
+CREATE INDEX idx_pending_approvals_status_expires ON pending_approvals (status, expires_at);
 
+-- 会话内记住的审批（迁移 0003）：同会话同工具同对象不再询问
+CREATE TABLE remembered_permissions (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    tool_name       text NOT NULL,
+    subject         text NOT NULL,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (conversation_id, tool_name, subject)
+);
+CREATE INDEX idx_remembered_permissions_conversation ON remembered_permissions (conversation_id);
+
+-- 审计日志（迁移 0004）：与业务变更同事务写入；conversation_id 不设外键，会话删除后日志保留
 CREATE TABLE audit_logs (
     id              bigserial PRIMARY KEY,
     user_id         uuid REFERENCES users(id) ON DELETE SET NULL,
     conversation_id uuid,
-    action          text NOT NULL,                 -- conversation.delete / approval.approved / file.download ...
+    action          text NOT NULL,                 -- approval.approved/denied/remembered/expired、conversation.delete、run.completed/failed/cancelled
     detail          jsonb NOT NULL DEFAULT '{}'::jsonb,
     created_at      timestamptz NOT NULL DEFAULT now()
 );
@@ -499,12 +540,12 @@ ORDER BY path;
 
 | 服务 | 端口 | 作用 |
 |---|---|---|
-| nginx | 对外 80（443 阶段 2 再加） | 托管前端静态文件（`dist/`）+ 把 `/api/` 反代到 `backend:8000`；**唯一对外暴露端口的服务** |
+| nginx | 对外 80（启用 HTTPS 时再加 443） | 托管前端静态文件（`dist/`）+ 把 `/api/` 反代到 `backend:8000`；**唯一对外暴露端口的服务** |
 | backend | 8000（仅 Docker 内网） | FastAPI + Uvicorn；挂 `/var/run/docker.sock` 调宿主机 Docker 管理沙箱容器 |
 | postgres | 5432（仅 Docker 内网） | 唯一数据库 |
 | sandbox | 无（跑 `true` 即退出） | 只用于让 `docker compose up --build` 构建沙箱镜像 `workbench-sandbox:local`，backend 等它完成后启动 |
 
-服务都在自定义 bridge 网络 `pydantic-ai` 里（compose 里用 `name: pydantic-ai` 固定网络名，不带项目前缀），互相用服务名访问（`postgres:5432`、`backend:8000`），`postgres` / `backend` 不映射宿主端口。HTTPS 配置以注释形式放在 `deploy/nginx/nginx.conf` 里，阶段 2 启用 443 时再把端口映射加回来。
+服务都在自定义 bridge 网络 `pydantic-ai` 里（compose 里用 `name: pydantic-ai` 固定网络名，不带项目前缀），互相用服务名访问（`postgres:5432`、`backend:8000`），`postgres` / `backend` 不映射宿主端口。HTTPS 用覆盖文件 `docker-compose.https.yml` + `deploy/https/nginx.conf` 启用（见 §10.6），默认本地仍走 HTTP 80。
 
 命名卷：`pgdata`（固定名 `pydantic-ai_pgdata`，数据库数据）、`workspaces`（固定名 `pydantic-ai_workspaces`，工作区目录；沙箱容器按 `volume-subpath=<会话 ID>` 挂子目录）（E4）。
 
@@ -572,7 +613,7 @@ services:
     build: ./frontend
     image: pydantic-ai-frontend:local
     ports:
-      - "80:80"          # 443 阶段 2 上 HTTPS 时再加
+      - "80:80"          # 上 HTTPS 用 docker-compose.https.yml 覆盖，再加 443:443
     volumes:
       - ./deploy/nginx:/etc/nginx/conf.d:ro
     depends_on:
@@ -649,11 +690,35 @@ server {
 - sandbox 镜像：`sandbox/Dockerfile`，`python:3.13.18-slim` + B4 库 + node/rg/git + `fonts-noto-cjk`，非 root 用户 `sandbox`（uid 1000）；apt 默认用清华镜像源（`ARG APT_MIRROR` 可改）。
 - frontend 镜像：`frontend/Dockerfile`，`node:22.24-alpine` 构建 `dist/` → 拷进 `nginx:1.31.11-alpine`；nginx 配置由 compose 只读挂载整个 `deploy/nginx` 目录（E3）。
 - `.env` 用 `env_file` 注入，不进镜像（E4）。
-- 本地访问 `http://localhost`，不做 HTTPS；阶段 2 上线再加 443 端口映射与证书（E5）。
+- 本地访问 `http://localhost`，不做 HTTPS；对外上线用 `docker-compose.https.yml` 覆盖启用 443 与证书（E5，见 §10.6）。
 
 ### 10.5 启动顺序（C7）
 
 postgres 健康检查通过 → `sandbox` 服务构建完镜像并退出 → backend 启动脚本先 `alembic upgrade head` 再起 uvicorn（已写进 §8 的 CMD）→ nginx 依赖 backend 健康后启动。
+
+### 10.6 HTTPS（E5）
+
+- 证书放 `deploy/https/certs/fullchain.pem` 与 `privkey.pem`（目录已进 `.gitignore`，不进 git）。本地可用自签证书验证：`openssl req -x509 -newkey rsa:2048 -nodes -keyout deploy/https/certs/privkey.pem -out deploy/https/certs/fullchain.pem -days 365 -subj "/CN=localhost"`；正式环境用 Let's Encrypt 等签发的证书（更新后 `docker compose restart nginx`）。
+- 启动：`docker compose -f docker-compose.yml -f docker-compose.https.yml up -d`。覆盖文件做三件事：映射 `443:443`；用 `deploy/https/nginx.conf` 覆盖容器里的 `/etc/nginx/conf.d/nginx.conf`（80 全部 301 到 https，443 终止 TLS 并反代 `/api/`，带 HSTS、TLS 1.2/1.3、`X-Forwarded-Proto https`）；把 nginx 健康检查改成探 `https://127.0.0.1/api/health`（`wget --no-check-certificate`）。
+- 启用 HTTPS 后把 `.env` 的 `COOKIE_SECURE` 设为 `true`（登录 Cookie 只走 HTTPS），改完重建 backend：`docker compose up -d backend`。
+
+### 10.7 PostgreSQL 备份与恢复
+
+- 备份脚本：`scripts/backup_db.sh [保留份数]`，通过 `docker compose exec -T postgres pg_dump --format=custom` 导出到 `backups/workbench-<时间>.dump`，成功后再改名（中断不会留下半截文件），默认保留最近 14 份（`BACKUP_KEEP` 可改），只清理 `backups/workbench-*.dump`。`backups/` 已进 `.gitignore`。
+- 定时：加到宿主机 crontab，例如每天 03:00：`0 3 * * * cd /path/to/pydantic-ai && scripts/backup_db.sh >> data/backup.log 2>&1`。备份文件建议再同步到异机/对象存储（本脚本只管本地）。
+- 恢复（会覆盖同名对象，先停 backend 避免写入）：`docker compose stop backend && docker compose exec -T postgres pg_restore -U app -d workbench --clean --if-exists --no-owner < backups/workbench-<时间>.dump && docker compose start backend`。
+
+### 10.8 健康检查
+
+- 三层都已在 compose 里配置：postgres `pg_isready`；backend 用 Python 请求 `http://127.0.0.1:8000/api/health`（该接口执行 `SELECT 1`，数据库不通会失败）；nginx 探 `http://127.0.0.1/api/health`（HTTPS 覆盖下探 https）。
+- 日常检查：`docker compose ps` 看三个常驻服务都是 `healthy`；外部探测：`curl -fsS http://localhost/api/health` 返回 `{"status":"ok"}`。
+
+### 10.9 CI（F3）
+
+`.github/workflows/ci.yml` 在 push 到 main 与 PR 时跑两个 job（不依赖任何密钥，测试全离线用 TestModel / fake）：
+
+- backend：`uv sync --frozen` → `ruff check app tests alembic` → `ruff format --check app tests alembic` → `pytest -q`。
+- frontend：`npm ci` → `npm run build`（`tsc --noEmit` + `vite build`）→ `npm test`（vitest）。
 
 ## 11. 沙箱（阶段 2）
 
@@ -665,14 +730,34 @@ postgres 健康检查通过 → `sandbox` 服务构建完镜像并退出 → bac
 - **删除**：删除会话时 `DockerContainer.destroy(ref)` 删容器（含匿名卷）再删工作区目录（D17）。
 - **安全边界**：Docker 容器共享宿主机内核，不是强安全边界；backend 挂 `/var/run/docker.sock` 等于拥有宿主机 Docker 管理权限，只适合本机/可信内网（D8/G3）。沙箱不挂宿主机目录、不注入环境变量（密钥不进沙箱，G2），默认禁网。
 
-## 12. 测试与代码质量
+## 12. 权限与审批（阶段 2）
+
+- **权限规则**：`app/agents/permissions.py` 的 `build_permissions(remembered)` 返回 `Permissions(mode="auto", rules=READ_ONLY_RULES, remembered=...)`：只读命令（ls/pwd/cat/head/tail/wc/grep/rg/git status/diff/log、`python --version`、`node --version`）自动放行；危险命令（`rm -rf/-f`、`git push`、`git reset --hard/clean`、`sudo`、`curl/wget/ssh/scp/...`、装包、`mkfs/dd`）靠 harness 默认 `ask_commands` 正则触发审批。不写 `ask` 规则：harness 对带 `;`/引号的复杂命令会因 `ask` 规则强制审批，容易误审。`command_reason()` 给审批卡片映射中文原因，未知命令用默认原因。
+- **审批挂起与答复**：run 以 `DeferredToolRequests` 结束时 `RunService.complete` 调 `record_pending` 写 `pending_approvals`（同时把该会话旧 pending 标 `superseded`），正常结束则清旧 pending。`api/chat.py` 先 `parse_approval_answers()` 从请求体 `approval-responded` parts 解析答复，`ChatService.prepare_approvals()` → `ApprovalService.prepare_results()` 落库并构造 `DeferredToolResults`：批准带 `approval_metadata("person", remember=row.remember)`，拒绝带 `ToolDenied(reason)`（无原因用 False）。显式传入的 `deferred_tool_results` 优先于 adapter 自己推导，否则会丢 `remember`。
+- **本次会话内总是允许**：`remembered_permissions` 表 + `AgentRegistry` 按会话保存的 `MutableSet[RememberedApproval]`；`load_remembered_permissions` 在 Agent 首次装配时从库里加载，批准且记住时立即加入当前集合（当前 run 后续与后续 run 都生效）。
+- **超时自动拒绝**：`ApprovalReaper` 每 `APPROVAL_REAP_INTERVAL_SECONDS`（默认 30s）查 `expires_at <= now` 的 pending；按会话抢锁（被占则下轮再试），加载会话历史后用 `ToolDenied("审批超时（10 分钟无人响应），该操作未执行。请换用不需要审批的方案，或说明未完成项并收尾。")` 续跑 Agent 并落库；预算不足或历史里已没有待审批则只标 `expired`；异常把 run 标失败。续跑成功时先标 `expired` 并写 `approval.expired` 审计，再调 `RunService.complete`（否则会被它把 pending 标成 superseded，审计丢失）。前端 `ApprovalCard` 按服务端 `expires_at` 倒计时归零自动拒绝。
+- **接口**：`GET /api/conversations/{id}/approvals` 返回待审批（`tool_call_id/tool_name/subject/reason/status/expires_at/seconds_left`）；`POST /api/conversations/{id}/approvals/{tool_call_id}/remember` 标记记住（204）。
+- **测试**：`tests/test_permissions.py`、`tests/test_approval_service.py`、`tests/test_approval_reaper.py`；端到端 `scripts/acceptance.py --scenario approval`。
+- **产物下载**：产物存本地持久卷（`LocalStorage`），普通下载/预览走登录鉴权 `/api/files/{id}/content`；另提供 `POST /api/files/{id}/download-url`（登录 + 归属校验）生成短时效 HMAC 签名链接 `/api/downloads/{id}?expires=<ts>&sig=<hmac>`（默认 300 秒，`DOWNLOAD_URL_SECRET`/`DOWNLOAD_URL_TTL_SECONDS`），`GET /api/downloads/{id}` 校验签名与过期时间后直接下载，文件或会话删除后 404。对象存储留待多机/云部署。
+- **审计**：`audit_logs` 表（迁移 0004）由 `AuditRepository.record` 在业务事务内写入：`approval.approved/denied/remembered/expired`、`conversation.delete`、`run.completed`（run_id、model、steps、tokens、cost_usd）、`run.failed/cancelled`；`GET /api/audit-logs` 返回当前用户最近 100 条（`AuditService.list_for_user`）。
+- **多模型与重新生成**：`AVAILABLE_MODELS` 经 `GET /api/config` 的 `models` 返回前端；`PATCH /api/conversations/{id}`（body `{"model": "..."}`）调用 `ConversationService.update_model` 切换当前会话模型（不在 `model_options` 里返回 400 `unsupported_model`），并丢弃缓存的 Agent；`AgentRegistry.get(cid, model)` 按模型缓存，模型变了就重建，`factory.build_model(name)` 负责创建模型。重新生成沿用 AI SDK 的 `regenerate-message`：`useChat().regenerate({ messageId })` 截断到被重生成消息前，`VercelAIAdapter` 把服务端历史截到该轮用户消息前重跑，旧轮次保留为分支。
+
+## 13. 安全加固（阶段 2）
+
+- **密钥脱敏（Guardrails）**：`app/agents/guardrails.py` 提供三个能力，装配在 `build_agent`：`InputGuardrail(guard=[redact_secrets])`（用户提示词进模型前把粘贴的 API key/Token/私钥替换为 `[redacted:xxx]`，并写回历史）、`OutputGuardrail(guard=for_text(redact_secrets))`（最终答复回显密钥时替换）、`ToolGuardrail(result_guard=for_tool_result_text(redact_secrets, on_other="allow"))`（工具结果进模型前脱敏，非文本结果放行）。
+- **间接提示注入（PromptInjectionDefender）**：`PromptInjectionDefender(block_high_risk=True)` 在 `after_tool_execute` 用 `stackone-defender` 模式检测每个工具结果（文件、网页、命令输出等）；高风险结果替换为中文拦截提示并附 `ToolReturn.metadata.prompt_injection` 诊断信息，模型被要求不要重试并告知用户。需要 `pydantic-ai-harness[prompt-injection-defender]` extra（`stackone-defender`）。
+- **上传加固**：`ensure_content_matches` 校验 pdf/png/jpg/xlsx 的魔数头，防止改后缀伪装；`scan_text_upload` 用 `ArtifactScanner(threats=["injection", "role_override", "exfiltration", "invisible_unicode"])` 扫描 txt/md/csv，命中返回摘要并 400（`InvalidFile`）。不含 `html_comment`（Markdown 文档常见注释，避免误杀）。
+- **评估后不启用**：`RequireVerification` 面向代码编辑后必须跑检查命令的场景，本产品大量任务（写报告、清洗数据、调研）没有统一检查命令，强制验证会多绕几轮且可能死循环；`Goal` 属任务规划能力，与安全目标无关，留待阶段 4 评估。沙箱默认 `--network none` 与危险操作审批已覆盖主要风险面。
+- **测试**：`tests/test_guardrails.py`（输入/输出/工具脱敏、提示注入拦截/正常放行）、`tests/test_utils.py`（文件头校验、文本扫描）、`tests/test_file_service.py`（伪装类型与注入文本上传被拒）。
+
+## 14. 测试与代码质量
 
 - **单元测试**：service 层逻辑；Agent 流程用 `TestModel(custom_output_text=...)` 或 `FunctionModel` 离线跑，不花 API key。
 - **接口测试**：`httpx.AsyncClient(transport=ASGITransport(app=app))` 调 `/api/*`。
 - **数据库测试**：同一个 PostgreSQL 里建 `workbench_test` 库，每个用例事务回滚；不 mock 数据库。
 - **常用命令**：`uv sync`、`uv run uvicorn app.main:app --reload`、`uv run pytest`、`uv run ruff check . && uv run ruff format .`、`uv run pyright`。
 
-## 13. 阶段 1 后端任务顺序
+## 15. 阶段 1 后端任务顺序
 
 1. `backend/` 骨架 + `config.py` + `db.py`（asyncpg 池、SQLAlchemy engine、会话依赖）。
 2. `models.py` + 第一版 Alembic 迁移（建 users / conversations / runs / files，插入 local 用户）。

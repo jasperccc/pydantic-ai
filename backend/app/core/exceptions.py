@@ -13,8 +13,12 @@ class ErrorCode(StrEnum):
     ACCOUNT_DISABLED = "account_disabled"
     CONVERSATION_NOT_FOUND = "conversation_not_found"
     CONVERSATION_BUSY = "conversation_busy"
+    CONCURRENCY_LIMIT = "concurrency_limit"
+    UNSUPPORTED_MODEL = "unsupported_model"
+    APPROVAL_NOT_FOUND = "approval_not_found"
     FILE_NOT_FOUND = "file_not_found"
     FILE_MISSING = "file_missing"
+    DOWNLOAD_LINK_INVALID = "download_link_invalid"
     INVALID_FILE = "invalid_file"
     INVALID_PATH = "invalid_path"
     RUN_START_FAILED = "run_start_failed"
@@ -66,6 +70,29 @@ class ConversationBusy(AppError):
         super().__init__(ErrorCode.CONVERSATION_BUSY, "这个会话正在运行中，请稍候", 409)
 
 
+class ConcurrencyLimitExceeded(AppError):
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            ErrorCode.CONCURRENCY_LIMIT,
+            f"同时运行的会话已达上限（{limit} 个），请等待其中一个完成后再试",
+            429,
+        )
+
+
+class UnsupportedModel(AppError):
+    def __init__(self, model: str, available: list[str]) -> None:
+        super().__init__(
+            ErrorCode.UNSUPPORTED_MODEL,
+            f"不支持的模型 {model}，可选：{', '.join(available)}",
+            400,
+        )
+
+
+class ApprovalNotFound(AppError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.APPROVAL_NOT_FOUND, "这条审批已处理或不存在", 404)
+
+
 class FileNotFound(AppError):
     def __init__(self) -> None:
         super().__init__(ErrorCode.FILE_NOT_FOUND, "文件不存在", 404)
@@ -74,6 +101,13 @@ class FileNotFound(AppError):
 class FileMissing(AppError):
     def __init__(self) -> None:
         super().__init__(ErrorCode.FILE_MISSING, "文件已不存在", 404)
+
+
+class DownloadLinkInvalid(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            ErrorCode.DOWNLOAD_LINK_INVALID, "下载链接无效或已过期，请重新获取", 403
+        )
 
 
 class InvalidPath(AppError):

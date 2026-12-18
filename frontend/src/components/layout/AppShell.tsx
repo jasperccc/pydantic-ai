@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import type { Conversation, User } from '@/api/types'
 import { ApiError, errorMessage } from '@/api/client'
 import { useActiveConversation } from '@/hooks/useActiveConversation'
+import { hasChat } from '@/hooks/chatStore'
 import { useLogout } from '@/queries/useAuth'
 import { useConfig } from '@/queries/useConfig'
 import { useConversation } from '@/queries/useConversation'
@@ -11,6 +12,7 @@ import {
   useConversations,
   useCreateConversation,
   useDeleteConversation,
+  useUpdateConversationModel,
 } from '@/queries/useConversations'
 import { useFiles, useUploadFile } from '@/queries/useFiles'
 import { ChatView } from '@/components/chat/ChatView'
@@ -21,11 +23,23 @@ import { Spinner } from '@/components/ui/Spinner'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
 
-export function AppShell({ user }: { user: User }) {
+export function AppShell({
+  user,
+  theme,
+  onToggleTheme,
+}: {
+  user: User
+  theme: 'light' | 'dark'
+  onToggleTheme: () => void
+}) {
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [workspaceOpen, setWorkspaceOpen] = useState(true)
+  // 右侧工作区默认收起，用户可从顶栏展开，或点击文件/产物时自动展开
+  const [workspaceOpen, setWorkspaceOpen] = useState(false)
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null)
+  const [pendingModel, setPendingModel] = useState<{ conversationId: string; model: string } | null>(
+    null,
+  )
 
   const configQuery = useConfig()
   const conversationsQuery = useConversations()
@@ -38,6 +52,7 @@ export function AppShell({ user }: { user: User }) {
 
   const { mutate: createConversation, isPending: creating } = useCreateConversation()
   const { mutate: deleteConversation } = useDeleteConversation()
+  const { mutate: updateModel, isPending: updatingModel } = useUpdateConversationModel()
   const { mutate: uploadFile, isPending: uploading } = useUploadFile()
   const { mutate: logout, isPending: loggingOut } = useLogout()
 
@@ -115,7 +130,11 @@ export function AppShell({ user }: { user: User }) {
 
   const detail = detailQuery.data
   const messages = messagesQuery.data ?? (messagesQuery.isError ? [] : null)
+  // 切回一个对话状态还在内存里的会话时，不必等消息接口返回，直接用本地对话状态渲染
+  const storedChat = activeId ? hasChat(activeId) : false
   const files = filesQuery.data ?? []
+  const currentModel =
+    detail && pendingModel?.conversationId === detail.id ? pendingModel.model : detail?.model
 
   return (
     <div className="flex h-full min-h-0 bg-bg text-text">
@@ -143,6 +162,8 @@ export function AppShell({ user }: { user: User }) {
         {detail ? (
           <TopBar
             conversation={detail}
+            theme={theme}
+            onToggleTheme={onToggleTheme}
             sidebarOpen={sidebarOpen}
             workspaceOpen={workspaceOpen}
             onOpenSidebar={() => setSidebarOpen(true)}
@@ -154,12 +175,32 @@ export function AppShell({ user }: { user: User }) {
 
         <div className="flex min-h-0 flex-1">
           <main className="min-w-0 flex-1">
-            {detail && messages !== null ? (
+            {detail && (messages !== null || storedChat) ? (
               <ChatView
                 key={detail.id}
                 conversation={detail}
                 files={files}
-                initialMessages={messages}
+                initialMessages={messages ?? []}
+                models={configQuery.data?.models ?? [detail.model]}
+                model={currentModel ?? detail.model}
+                modelUpdating={updatingModel}
+                onChangeModel={(model) => {
+                  if (model === detail.model || updatingModel) return
+                  setPendingModel({ conversationId: detail.id, model })
+                  updateModel(
+                    { id: detail.id, model },
+                    {
+                      onSuccess: () => {
+                        setPendingModel(null)
+                        toast.success('已切换模型，下一条消息生效')
+                      },
+                      onError: (e) => {
+                        setPendingModel(null)
+                        toast.error(errorMessage(e, '切换模型失败'))
+                      },
+                    },
+                  )
+                }}
                 uploading={uploading}
                 onUpload={handleUpload}
                 onOpenFile={handleOpenFile}
@@ -184,6 +225,7 @@ export function AppShell({ user }: { user: User }) {
 
           {workspaceOpen && detail && (
             <WorkspacePanel
+              key={detail.id}
               conversationId={detail.id}
               files={files}
               selectedFileId={selectedFileId}

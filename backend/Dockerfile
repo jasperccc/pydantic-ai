@@ -21,7 +21,14 @@ WORKDIR /app
 
 # 先只拷依赖清单，利用镜像层缓存
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev
+# 国内网络直连 files.pythonhosted.org 很慢，默认走清华镜像（可用 --build-arg UV_INDEX_URL=https://pypi.org/simple 改回）。
+# 先按 uv.lock 导出精确版本 + 哈希，再从索引安装：版本仍由锁文件锁定，但下载走配置的镜像源。
+ARG UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+ENV UV_DEFAULT_INDEX=${UV_INDEX_URL}
+RUN uv export --frozen --no-dev -o /tmp/requirements.txt \
+    && uv venv /app/.venv \
+    && uv pip install --python /app/.venv/bin/python -r /tmp/requirements.txt \
+    && rm /tmp/requirements.txt
 
 COPY . .
 

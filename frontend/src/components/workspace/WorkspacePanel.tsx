@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import { toast } from 'sonner'
 import { ArrowLeft, Download } from 'lucide-react'
+import { errorMessage } from '@/api/client'
+import { downloadUrl, fileContentUrl } from '@/api/files'
 import type { FileItem } from '@/api/types'
-import { fileContentUrl } from '@/api/files'
 import { FileList } from './FileList'
 import { FilePreview } from './FilePreview'
 
@@ -19,6 +21,13 @@ export function WorkspacePanel({
   const [tab, setTab] = useState<'output' | 'input'>('output')
   const selected = files.find((f) => f.id === selectedFileId) ?? null
 
+  const handleDownload = () => {
+    if (!selected) return
+    void downloadUrl(fileContentUrl(selected.id, true), selected.filename).catch((e) =>
+      toast.error(errorMessage(e, '下载失败')),
+    )
+  }
+
   return (
     <aside className="flex h-full w-[380px] shrink-0 flex-col border-l border-border bg-surface">
       {selected ? (
@@ -33,13 +42,14 @@ export function WorkspacePanel({
               <ArrowLeft size={15} />
             </button>
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{selected.filename}</span>
-            <a
-              href={fileContentUrl(selected.id, true)}
+            <button
+              type="button"
+              onClick={handleDownload}
               className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text"
             >
               <Download size={14} />
               下载
-            </a>
+            </button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             <FilePreview file={selected} />

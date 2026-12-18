@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { conversationsApi } from '@/api/conversations'
+import { errorMessage } from '@/api/client'
 import type { Conversation } from '@/api/types'
+import { dropChat } from '@/hooks/chatStore'
 import { queryKeys } from './keys'
 
 async function fetchConversations(): Promise<Conversation[]> {
@@ -29,11 +31,29 @@ export function useCreateConversation() {
   })
 }
 
+export function useUpdateConversationModel() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, model }: { id: string; model: string }) =>
+      conversationsApi.updateModel(id, model),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<Conversation>(queryKeys.conversation(updated.id), (prev) =>
+        prev ? { ...prev, ...updated } : updated,
+      )
+      queryClient.setQueryData<Conversation[]>(queryKeys.conversations, (prev = []) =>
+        prev.map((c) => (c.id === updated.id ? { ...c, ...updated } : c)),
+      )
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversation(updated.id) })
+    },
+  })
+}
+
 export function useDeleteConversation() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => conversationsApi.remove(id),
     onSuccess: async (_data, id) => {
+      dropChat(id)
       const rest = (queryClient.getQueryData<Conversation[]>(queryKeys.conversations) ?? []).filter(
         (c) => c.id !== id,
       )
@@ -41,9 +61,15 @@ export function useDeleteConversation() {
       queryClient.removeQueries({ queryKey: queryKeys.conversation(id) })
       queryClient.removeQueries({ queryKey: queryKeys.messages(id) })
       queryClient.removeQueries({ queryKey: queryKeys.files(id) })
+      queryClient.removeQueries({ queryKey: queryKeys.approvals(id) })
       if (rest.length === 0) {
-        const created = await conversationsApi.create()
-        queryClient.setQueryData<Conversation[]>(queryKeys.conversations, [created])
+        // 删掉了最后一个会话：补一个空会话，避免界面停在空列表
+        try {
+          const created = await conversationsApi.create()
+          queryClient.setQueryData<Conversation[]>(queryKeys.conversations, [created])
+        } catch (e) {
+          throw new Error(`会话已删除，但新建会话失败：${errorMessage(e, '请稍后重试')}`)
+        }
       }
     },
   })

@@ -16,6 +16,10 @@ class ConversationOut(BaseModel):
     last_run_at: datetime | None = None
 
 
+class ConversationUpdate(BaseModel):
+    model: str
+
+
 class UsageSummary(BaseModel):
     runs: int = 0
     input_tokens: int = 0

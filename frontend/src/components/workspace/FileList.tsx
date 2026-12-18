@@ -1,7 +1,9 @@
 import { useMemo } from 'react'
+import { toast } from 'sonner'
 import { Download, File, FileImage, FileSpreadsheet, FileText, FolderOpen } from 'lucide-react'
+import { errorMessage } from '@/api/client'
+import { downloadUrl, outputsZipUrl } from '@/api/files'
 import type { FileItem } from '@/api/types'
-import { outputsZipUrl } from '@/api/files'
 import { cn } from '@/lib/utils'
 import { fileExt, formatBytes } from '@/lib/format'
 
@@ -36,6 +38,12 @@ export function FileList({
   const inputs = useMemo(() => files.filter((f) => f.kind === 'input'), [files])
   const list = tab === 'output' ? outputs : inputs
 
+  const handleDownloadZip = () => {
+    void downloadUrl(outputsZipUrl(conversationId), `outputs-${conversationId}.zip`).catch((e) =>
+      toast.error(errorMessage(e, '下载失败')),
+    )
+  }
+
   return (
     <>
       <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
@@ -57,13 +65,14 @@ export function FileList({
           ))}
         </div>
         {outputs.length > 0 && (
-          <a
-            href={outputsZipUrl(conversationId)}
+          <button
+            type="button"
+            onClick={handleDownloadZip}
             className="ml-auto flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text"
           >
             <Download size={14} />
             全部下载
-          </a>
+          </button>
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">

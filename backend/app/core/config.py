@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
     default_model: str = "deepseek:deepseek-v4-pro"
+    # 可选模型（逗号分隔，provider:model）；DEFAULT_MODEL 会自动包含在列表首位
+    available_models: str = "deepseek:deepseek-v4-pro,deepseek:deepseek-flash"
 
     database_url: str = "postgresql+asyncpg://app:app@localhost:55432/workbench"
     workspace_root: Path = PROJECT_ROOT / "data" / "workspaces"
@@ -28,8 +30,14 @@ class Settings(BaseSettings):
     max_upload_mb: int = 20
     max_files_per_conversation: int = 10
     max_total_upload_mb: int = 200
+    # 每用户同时运行的会话上限（进程内计数；超出返回 429 concurrency_limit）
+    max_concurrent_runs_per_user: int = 3
 
     log_level: str = "INFO"
+
+    # 审批：10 分钟无人响应自动拒绝；后台定时扫描超时审批的间隔
+    approval_timeout_minutes: int = 10
+    approval_reap_interval_seconds: int = 30
 
     # 沙箱：每会话一个 Docker 容器（pydantic-ai-harness 的 DockerContainer）
     sandbox_image: str = "workbench-sandbox:local"
@@ -47,10 +55,21 @@ class Settings(BaseSettings):
     session_ttl_days: int = 30
     cookie_secure: bool = False
 
+    # 产物短时效下载链接：HMAC 签名密钥（留空时启动随机生成，重启后旧链接失效）与有效秒数
+    download_url_secret: str = ""
+    download_url_ttl_seconds: int = 300
+
     @property
     def database_dsn(self) -> str:
         """asyncpg 原生 DSN（给 Harness 的 Postgres 存储用）。"""
         return self.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+    @property
+    def model_options(self) -> list[str]:
+        names = [m.strip() for m in self.available_models.split(",") if m.strip()]
+        if self.default_model and self.default_model not in names:
+            names.insert(0, self.default_model)
+        return names
 
 
 settings = Settings()

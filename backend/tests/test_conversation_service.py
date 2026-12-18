@@ -4,7 +4,7 @@ import pytest
 from pydantic_ai.messages import WorkspaceRef
 
 from app.core.config import settings
-from app.core.exceptions import ConversationNotFound
+from app.core.exceptions import ConversationNotFound, UnsupportedModel
 from app.locks import ConversationLocks
 from app.services.conversation_service import ConversationService
 from app.storage.local import LocalStorage
@@ -86,8 +86,25 @@ async def test_messages_uses_user_scope(env):
 
 
 @pytest.mark.asyncio
+async def test_update_model_validates_and_drops_cached_agent(env):
+    _, _, _, _, agents, _, service, _ = env
+    conversation = await service.create(USER_ID)
+    assert conversation.model == settings.default_model
+
+    other = next(m for m in settings.model_options if m != settings.default_model)
+    updated = await service.update_model(conversation.id, USER_ID, other)
+    assert updated.model == other
+    assert agents.dropped == [str(conversation.id)]
+
+    with pytest.raises(UnsupportedModel):
+        await service.update_model(conversation.id, USER_ID, "unknown:model")
+    with pytest.raises(ConversationNotFound):
+        await service.update_model(conversation.id, uuid.uuid4(), other)
+
+
+@pytest.mark.asyncio
 async def test_delete_cleans_everything(env):
-    _, conversations, storage, history, agents, locks, service, sandbox = env
+    db, conversations, storage, history, agents, locks, service, sandbox = env
     conversation = await service.create(USER_ID)
     cid = str(conversation.id)
     conversation.workspace_ref = "docker:pydantic-ai-abc123"
@@ -103,6 +120,10 @@ async def test_delete_cleans_everything(env):
         WorkspaceRef(provider="docker", id="pydantic-ai-abc123")
     ]
     assert not storage.workspace_path(cid).exists()
+    audit = [log for log in db.added if log.action == "conversation.delete"]
+    assert len(audit) == 1
+    assert audit[0].conversation_id == conversation.id
+    assert audit[0].detail["title"]
 
 
 @pytest.mark.asyncio

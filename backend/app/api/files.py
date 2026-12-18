@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from app.dependencies.auth import current_user
 from app.dependencies.services import get_file_service
 from app.models import User
-from app.schemas.file import FileOut
+from app.schemas.file import FileOut, SignedDownloadOut
 from app.services.file_service import FileService
 
 router = APIRouter(tags=["files"])
@@ -58,6 +58,32 @@ async def download_outputs_zip(
             "Content-Disposition": _content_disposition(
                 "attachment", f"outputs-{conversation_id}.zip"
             )
+        },
+    )
+
+
+@router.post("/files/{file_id}/download-url", response_model=SignedDownloadOut)
+async def create_download_url(
+    file_id: uuid.UUID,
+    user: User = Depends(current_user),
+    service: FileService = Depends(get_file_service),
+):
+    return await service.create_download_url(file_id, user.id)
+
+
+@router.get("/downloads/{file_id}")
+async def signed_download(
+    file_id: uuid.UUID,
+    expires: int,
+    sig: str,
+    service: FileService = Depends(get_file_service),
+):
+    row, data = await service.read_signed(file_id, expires, sig)
+    return Response(
+        content=data,
+        media_type=row.mime,
+        headers={
+            "Content-Disposition": _content_disposition("attachment", row.filename)
         },
     )
 

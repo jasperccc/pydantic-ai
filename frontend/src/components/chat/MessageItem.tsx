@@ -1,5 +1,8 @@
 import type { UIMessage } from 'ai'
+import { RotateCcw } from 'lucide-react'
+import type { PendingApproval } from '@/api/types'
 import { isToolPart, type AnyPart } from '@/lib/parts'
+import type { ApprovalDecision } from './ApprovalCard'
 import { Markdown } from './Markdown'
 import { ReasoningBlock } from './ReasoningBlock'
 import { ToolTimeline } from './ToolTimeline'
@@ -11,11 +14,19 @@ export function MessageItem({
   isLast,
   busy,
   onApproval,
+  onRegenerate,
+  approvalMeta,
+  approvalMetaStatus,
+  onReloadConversation,
 }: {
   message: UIMessage
   isLast: boolean
   busy: boolean
-  onApproval: (id: string, approved: boolean) => void
+  onApproval: (id: string, decision: ApprovalDecision) => Promise<void> | void
+  onRegenerate?: () => void
+  approvalMeta?: Map<string, PendingApproval>
+  approvalMetaStatus?: 'loading' | 'ready' | 'error'
+  onReloadConversation?: () => void
 }) {
   const parts = (message.parts ?? []) as unknown as AnyPart[]
 
@@ -57,7 +68,16 @@ export function MessageItem({
     <div className="animate-fade-up mb-7">
       {segments.map((seg, i) => {
         if (seg.kind === 'tools') {
-          return <ToolTimeline key={i} parts={seg.parts} onApproval={onApproval} />
+          return (
+            <ToolTimeline
+              key={i}
+              parts={seg.parts}
+              onApproval={onApproval}
+              approvalMeta={approvalMeta}
+              approvalMetaStatus={approvalMetaStatus}
+              onReloadConversation={onReloadConversation}
+            />
+          )
         }
         const part = seg.part
         if (part.type === 'reasoning') {
@@ -73,6 +93,18 @@ export function MessageItem({
       })}
       {isLast && busy && segments.length === 0 && (
         <div className="w-fit animate-shimmer text-[13px]">正在思考…</div>
+      )}
+      {onRegenerate && !busy && (
+        <div className="mt-1.5 flex items-center">
+          <button
+            type="button"
+            onClick={onRegenerate}
+            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-text-2"
+          >
+            <RotateCcw size={12} />
+            重新生成
+          </button>
+        </div>
       )}
     </div>
   )

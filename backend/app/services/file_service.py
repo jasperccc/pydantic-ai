@@ -4,26 +4,39 @@ import hashlib
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import (
     ConversationNotFound,
+    DownloadLinkInvalid,
     FileNotFound,
     FileTooLarge,
+    InvalidFile,
     UploadQuotaExceeded,
 )
 from app.models import FileRecord
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.file_repository import FileRepository
 from app.storage.local import LocalStorage
-from app.utils.files import ensure_allowed, guess_mime
+from app.utils.files import ensure_allowed, ensure_content_matches, guess_mime
 from app.utils.naming import next_unique_name, sanitize_filename
+from app.utils.scan import scan_text_upload
+from app.utils.signing import sign_download, verify_download
 
 logger = logging.getLogger(__name__)
 
 CHUNK_SIZE = 1024 * 1024
+
+
+@dataclass
+class SignedDownload:
+    url: str
+    expires_at: datetime
+    expires_in: int
 
 
 def _sha256(data: bytes) -> str:
@@ -94,11 +107,15 @@ class FileService:
         conversations: ConversationRepository,
         files: FileRepository,
         storage: LocalStorage,
+        download_secret: str,
+        download_ttl_seconds: int = 300,
     ) -> None:
         self._db = db
         self._conversations = conversations
         self._files = files
         self._storage = storage
+        self._download_secret = download_secret
+        self._download_ttl_seconds = download_ttl_seconds
 
     async def _get_owned_conversation(
         self, conversation_id: uuid.UUID, user_id: uuid.UUID
@@ -119,6 +136,12 @@ class FileService:
         original = sanitize_filename(filename or "file")
         ensure_allowed(original)
         data = await _read_limited(read, settings.max_upload_mb)
+        ensure_content_matches(original, data)
+        threat = scan_text_upload(original, data)
+        if threat is not None:
+            raise InvalidFile(
+                f"文件 {original} 包含疑似提示注入或隐藏内容（{threat}），请清理后再上传"
+            )
 
         cid = str(conversation_id)
         existing = await self._files.list_by_conversation(conversation_id, kind="input")
@@ -183,3 +206,42 @@ class FileService:
         return self._storage.build_zip(
             str(conversation_id), [(row.path, row.filename) for row in rows]
         )
+
+    async def create_download_url(
+        self, file_id: uuid.UUID, user_id: uuid.UUID, now: datetime | None = None
+    ) -> SignedDownload:
+        """为已登录用户自己的文件生成短时效签名下载链接。"""
+        row = await self._files.get(file_id)
+        if row is None:
+            raise FileNotFound()
+        conversation = await self._conversations.get_for_user(
+            row.conversation_id, user_id
+        )
+        if conversation is None:
+            raise FileNotFound()
+        now = now or datetime.now(UTC)
+        expires = int(now.timestamp()) + self._download_ttl_seconds
+        signature = sign_download(str(file_id), expires, self._download_secret)
+        return SignedDownload(
+            url=f"/api/downloads/{file_id}?expires={expires}&sig={signature}",
+            expires_at=datetime.fromtimestamp(expires, UTC),
+            expires_in=self._download_ttl_seconds,
+        )
+
+    async def read_signed(
+        self,
+        file_id: uuid.UUID,
+        expires: int,
+        signature: str,
+        now: datetime | None = None,
+    ) -> tuple[FileRecord, bytes]:
+        """校验签名与过期时间后读取文件（无需 Cookie）；文件被删除或会话被删则 404。"""
+        if not verify_download(
+            str(file_id), expires, signature, self._download_secret, now
+        ):
+            raise DownloadLinkInvalid()
+        row = await self._files.get(file_id)
+        if row is None:
+            raise FileNotFound()
+        data = self._storage.read(str(row.conversation_id), row.path)
+        return row, data

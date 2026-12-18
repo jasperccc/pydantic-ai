@@ -19,7 +19,7 @@ python3 scripts/acceptance.py --list
 python3 scripts/acceptance.py --task T1
 python3 scripts/acceptance.py --all --approve
 
-# 4. 审批场景（拒绝后不执行 + 批准后执行）
+# 4. 审批场景（拒绝不执行 + 批准执行 + 本次会话内总是允许）
 python3 scripts/acceptance.py --scenario approval
 
 # 4.5 多用户隔离场景（不调用模型：账号 B 看不到 A 的会话/文件，未登录 401）
@@ -27,6 +27,12 @@ python3 scripts/acceptance.py --scenario isolation
 
 # 4.6 沙箱场景（调用模型：命令在容器里执行、同会话复用容器、容器只挂自己工作区、默认禁网、删除会话销毁容器）
 python3 scripts/acceptance.py --scenario sandbox --approve
+
+# 4.7 体验与安全场景（调用模型：多模型切换、重新生成、签名下载、上传扫描、审计）
+python3 scripts/acceptance.py --scenario features
+
+# 4.8 并发上限场景（调用模型：6 个并发请求，超出每用户 3 个上限的返回 429 concurrency_limit）
+python3 scripts/acceptance.py --scenario concurrency
 
 # 5. 限额场景：另起一个调低限额的临时后端，把脚本指过去（不影响主服务）
 docker compose run --rm -d -p 127.0.0.1:18000:8000 -e REQUEST_LIMIT=3 backend
@@ -42,6 +48,15 @@ docker exec pydantic-ai-postgres-1 psql -U app -d workbench -tAc \
 # 起临时后端：剩余预算约 $0.012（够跑几步，但会触发收尾）
 docker compose run --rm -d -p 127.0.0.1:18001:8000 -e DAILY_BUDGET_USD=0.0526 backend
 python3 scripts/acceptance.py --scenario limits --base-url http://127.0.0.1:18001
+
+# 预算耗尽后拒绝新消息（首轮在预算内完成，之后剩余不足 MIN_RUN_BUDGET_USD → 429 budget_exhausted）
+docker compose run --rm -d -p 127.0.0.1:18002:8000 -e DAILY_BUDGET_USD=0.0101 backend
+python3 scripts/acceptance.py --scenario budget --base-url http://127.0.0.1:18002
+
+# 审批超时自动拒绝（把 10 分钟超时调成 0、扫描间隔调成 3 秒；等待约 10–20 秒）
+docker compose run --rm -d -p 127.0.0.1:18003:8000 \
+  -e APPROVAL_TIMEOUT_MINUTES=0 -e APPROVAL_REAP_INTERVAL_SECONDS=3 backend
+python3 scripts/acceptance.py --scenario approval-timeout --base-url http://127.0.0.1:18003
 ```
 
 也可以在浏览器里手动做：新建会话 → 上传输入文件（会落到工作区 `inputs/`）→ 粘贴提示词 → 看工具卡片与产物面板。
@@ -98,11 +113,14 @@ python3 scripts/acceptance.py --scenario limits --base-url http://127.0.0.1:1800
 
 ## 场景 · 危险命令审批
 
-脚本用「建一个探针文件 → 要求删除 → 拒绝 → 要求再删 → 批准」验证两条路径：
+脚本用「建一个探针文件 → 要求删除 → 拒绝 → 要求再删 → 批准 → 本次会话内总是允许」验证路径：
 
 1. 让 Agent 用 `write_file` 创建 `outputs/keep.txt`（内容 `keep`），确认产物列表里有它。
 2. 要求用 shell 执行 `rm -f outputs/keep.txt`，脚本回传 `approved: false`（拒绝）→ 检查：确实弹了审批（`tool-approval-request`）、命令没执行（`outputs/keep.txt` 仍在且内容没变）、对话流无 error。
 3. 再次要求执行同一条命令，回传 `approved: true`（批准）→ 检查：确实弹了审批、执行后 `outputs/keep.txt` 从产物列表消失。
+4. 重新创建 `outputs/keep.txt`，再要求删除；脚本轮询 `GET /api/conversations/{id}/approvals` 确认待审批带中文 `reason` 与 `0 < seconds_left <= 600`，先 `POST .../remember` 再回传批准 → 检查：删除成功、待审批列表清空。
+5. 再次重建 `outputs/keep.txt` 并要求执行相同命令 → 检查：**不再弹审批**（`approvals` 为空）且文件被删除（`remembered_permissions` 生效）。
+6. 超时路径由 `tests/test_approval_reaper.py` 覆盖（到期审批回填 `ToolDenied` 并续跑 Agent、预算不足只标过期、锁占用跳过）；前端 `ApprovalCard` 倒计时归零自动回传拒绝，后端 `ApprovalReaper` 兜底（`APPROVAL_TIMEOUT_MINUTES=10`）。
 
 ## 场景 · 步数 / 预算上限体面收尾
 
@@ -119,6 +137,29 @@ python3 scripts/acceptance.py --scenario limits --base-url http://127.0.0.1:1800
 2. 第 2 轮让 Agent 执行 `pwd` 写入 `outputs/pwd.txt` → 检查没有新建容器（复用同一个）、产物可下载且内容是 `/workspace`。
 3. 检查容器 `docker inspect`：挂载点只有 `/workspace`（没有 `/data/workspaces`）、`NetworkMode=none`（D15）；容器里 `ls -A /workspace` 只有本会话的 `inputs/`、`outputs/` 等，`/data/workspaces` 不存在（看不到宿主机/其他会话的工作区）。
 4. 删除会话 → 检查容器被销毁、会话详情接口 404。
+
+## 场景 · 体验与安全（多模型 / 重新生成 / 签名下载 / 上传扫描 / 审计）
+
+`python3 scripts/acceptance.py --scenario features`（会真实调用模型，费用很低）：
+
+1. `GET /api/config` 返回 `models` 且含默认模型；`PATCH /api/conversations/{id}` 切换到另一个模型成功、详情同步；不支持的模型返回 400 `unsupported_model`。
+2. 上传 `sales.csv` → `POST /api/files/{id}/download-url` 拿到签名链接 → 不带 Cookie 下载内容一致；篡改签名 403 `download_link_invalid`；未登录生成链接 401。
+3. 上传含提示注入的 `notes.md` 被拒（400 `invalid_file`）；内容不是 PNG 的 `fake.png` 被拒（400 `invalid_file`）。
+4. 用切换后的模型发一轮消息正常完成；`GET /api/audit-logs` 里有 `run.completed` 且 `detail.model` 为切换后的模型。
+5. 取最后一条助手消息 id，按 AI SDK `regenerate-message` 方式重发（消息截断到该助手消息之前 + `messageId`）→ 返回文字无 error，会话历史里用户消息仍为 1 条、末尾是新的助手消息（旧轮次保留为分支）。
+6. 新建并删除一个临时会话 → 审计里出现 `conversation.delete`。
+
+## 场景 · 每用户并发上限
+
+`python3 scripts/acceptance.py --scenario concurrency`（默认 `MAX_CONCURRENT_RUNS_PER_USER=3`）：6 个并发对话请求同时发出，检查至少 3 个成功进入运行、超出的返回 429 `concurrency_limit`、成功的运行都正常返回文字；结束后删除这些会话。
+
+## 场景 · 预算耗尽后拒绝新消息
+
+`python3 scripts/acceptance.py --scenario budget --base-url http://127.0.0.1:18002`：目标后端 `DAILY_BUDGET_USD=0.0101`（`MIN_RUN_BUDGET_USD=0.01`）。首轮消息在预算内正常完成（`BudgetWrapUp` 可触发收尾但无 error）；之后每次花费很小，剩余预算低于 $0.01 前可能还能再跑一两轮，脚本会继续发消息（最多 5 次）直到返回 429 `budget_exhausted` 并说明今日预算不足。
+
+## 场景 · 审批超时自动拒绝
+
+`python3 scripts/acceptance.py --scenario approval-timeout --base-url http://127.0.0.1:18003`：目标后端 `APPROVAL_TIMEOUT_MINUTES=0`、`APPROVAL_REAP_INTERVAL_SECONDS=3`。脚本发一条“先建 `outputs/keep.txt` 再 `rm -f`”的提示词，**不答复审批**，等待 `ApprovalReaper` 把待审批标为过期并以 `ToolDenied` 续跑 Agent。检查：触发了审批、首轮流无 error、待审批列表清空、Agent 继续收尾给出文字说明、被拒绝的删除没有执行（`outputs/keep.txt` 仍在）、审计有 `approval.expired` 且没有 `run.failed`。
 
 ## 验收记录
 
@@ -138,5 +179,11 @@ python3 scripts/acceptance.py --scenario limits --base-url http://127.0.0.1:1800
 | 2026-12-19 | 每会话 Docker 沙箱（`--scenario sandbox --approve`） | PASS | 11 项全过：命令在容器内执行（产物 hostname 与容器一致）、第 2 轮复用同一容器、只挂载本会话工作区到 `/workspace`、`NetworkMode=none`、容器内看不到 `/data/workspaces`、删除会话销毁容器；2 runs |
 | 2026-12-19 | 沙箱闲置回收与恢复 | PASS | 回收任务（`idle_minutes=0` 实跑）销毁容器并清空 `workspace_ref`；下一轮自动新建容器并读回旧产物 `outputs/keep.txt` → `outputs/after.txt`；手动 `docker rm -f` 场景同样自动恢复 |
 | 2026-12-19 | T1 数据报告（沙箱内重跑） | PASS | 会话 `90458756-e3e9-4a98-affa-c363ac21f10f`；沙箱内 pandas + matplotlib（Noto Sans CJK 中文字体正常）产出 `report.md`（2043 字）+ `chart.png`（91KB），zip 下载正常；1 run / $0.0276 |
+| 2026-12-19 | 审批场景（拒绝/批准/总是允许） | PASS | 13 项全过：拒绝不执行、批准执行、「本次会话内总是允许」带 `reason` 与 `seconds_left`、同会话同命令不再弹审批且执行、处理后待审批列表为空；会话 `d7313c92-e4cb-4442-b2ab-8290fdfaa2ad`，10 runs / $0.0329 |
+| 2026-12-19 | 体验与安全（`--scenario features`） | PASS | 14 项全过：模型列表/切换/非法模型 400、签名下载（无 Cookie 一致、篡改 403、未登录 401）、注入文本与伪装 PNG 上传被拒、新模型 run 正常且审计 `run.completed` model 正确、重新生成成功且用户消息仍 1 条、删除会话审计；会话 `3f820309-92ea-4b50-9e6b-8c30cd95f75c`，2 runs / $0.001253 |
+| 2026-12-19 | 并发上限（`--scenario concurrency`） | PASS | 6 个并发请求：3 个成功、3 个返回 429 `concurrency_limit`，成功运行均正常返回文字 |
+| 2026-12-19 | 预算耗尽（`--scenario budget`，临时后端 `DAILY_BUDGET_USD=0.0101`） | PASS | 首轮正常完成无 error（1 run / $0.000156）；剩余低于 $0.01 后再发消息 429 `budget_exhausted` 并说明今日预算不足 |
+| 2026-12-19 | 审批超时自动拒绝（`--scenario approval-timeout`，临时后端 `APPROVAL_TIMEOUT_MINUTES=0`） | PASS | 8 项全过：触发审批、不答复后待审批清空、Agent 续跑收尾（236 字）、`outputs/keep.txt` 未被删、审计 `approval.expired` 1 条、无 `run.failed`；会话 `5deecba9-ddd9-4b19-aa6d-61db14f0ee53`，3 runs / $0.009875 |
+| 2026-12-19 | 部署（HTTPS / 备份 / 健康检查） | PASS | 自签证书 + `docker-compose.https.yml`：`https://localhost/api/health` 200、`http://` 301 到 https、443 端口映射、nginx 健康检查通过；`scripts/backup_db.sh` 导出 552K custom dump 且 `pg_restore --list` 可读；三层 healthcheck 均 healthy |
 
-> 汇总：T1–T5 5/5 通过（阶段 1 本地工作区，T1 已在沙箱内重跑通过）；验收当天累计花费约 $0.28（每日预算 $2）。
+> 汇总：T1–T5 5/5 通过（阶段 1 本地工作区，T1 已在沙箱内重跑通过）；阶段 2 场景（审批/隔离/沙箱/并发/预算/审批超时/体验与安全/部署）全部通过；验收累计花费约 $0.30（每日预算 $2）。

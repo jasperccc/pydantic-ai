@@ -10,6 +10,13 @@ export const conversationsApi = {
 
   remove: (id: string) => request<void>(`/api/conversations/${id}`, { method: 'DELETE' }),
 
+  updateModel: (id: string, model: string) =>
+    request<Conversation>(`/api/conversations/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model }),
+    }),
+
   messages: (id: string) => request<unknown[]>(`/api/conversations/${id}/messages`),
 }
 

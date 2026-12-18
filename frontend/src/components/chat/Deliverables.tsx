@@ -1,6 +1,8 @@
+import { toast } from 'sonner'
 import { Download, FileText } from 'lucide-react'
+import { errorMessage } from '@/api/client'
+import { downloadUrl, fileContentUrl } from '@/api/files'
 import type { FileItem } from '@/api/types'
-import { fileContentUrl } from '@/api/files'
 import { formatBytes } from '@/lib/format'
 
 export function Deliverables({
@@ -26,13 +28,19 @@ export function Deliverables({
               <div className="truncate text-[13px] font-medium text-text">{f.filename}</div>
               <div className="text-[12px] text-text-3">{formatBytes(f.size_bytes)}</div>
             </button>
-            <a
-              href={fileContentUrl(f.id, true)}
+            <button
+              type="button"
               aria-label={`下载 ${f.filename}`}
+              title={`下载 ${f.filename}`}
+              onClick={() => {
+                void downloadUrl(fileContentUrl(f.id, true), f.filename).catch((e) =>
+                  toast.error(errorMessage(e, '下载失败')),
+                )
+              }}
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text"
             >
               <Download size={14} />
-            </a>
+            </button>
           </div>
         ))}
       </div>

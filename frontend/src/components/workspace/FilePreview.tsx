@@ -1,5 +1,7 @@
-import type { FileItem } from '@/api/types'
+import { errorMessage } from '@/api/client'
 import { fileContentUrl } from '@/api/files'
+import type { FileItem } from '@/api/types'
+import { useFileBlobUrl } from '@/hooks/useFileBlobUrl'
 import { fileExt } from '@/lib/format'
 import { useFileText } from '@/queries/useFileText'
 import { Spinner } from '@/components/ui/Spinner'
@@ -7,9 +9,11 @@ import { Markdown } from '@/components/chat/Markdown'
 import { CsvTable } from './CsvTable'
 
 function TextPreview({ file }: { file: FileItem }) {
-  const { data: text, isPending, isError } = useFileText(file.id)
+  const { data: text, isPending, isError, error } = useFileText(file.id)
 
-  if (isError) return <div className="p-4 text-[13px] text-danger">文件读取失败</div>
+  if (isError) {
+    return <div className="p-4 text-[13px] text-danger">{errorMessage(error, '文件读取失败')}</div>
+  }
   if (isPending) {
     return (
       <div className="flex items-center gap-2 p-4 text-[13px] text-text-3">
@@ -35,20 +39,40 @@ function TextPreview({ file }: { file: FileItem }) {
   )
 }
 
-export function FilePreview({ file }: { file: FileItem }) {
-  const ext = fileExt(file.filename)
-  const url = fileContentUrl(file.id)
-
-  if (['md', 'txt', 'csv'].includes(ext)) return <TextPreview file={file} />
-  if (['png', 'jpg', 'jpeg', 'svg'].includes(ext)) {
+function BlobPreview({ file, kind }: { file: FileItem; kind: 'image' | 'pdf' }) {
+  const { url, loading, error } = useFileBlobUrl(fileContentUrl(file.id))
+  if (loading) {
+    return (
+      <div className="flex items-center gap-2 p-4 text-[13px] text-text-3">
+        <Spinner />
+        加载中…
+      </div>
+    )
+  }
+  if (error || !url) {
+    return <div className="p-4 text-[13px] text-danger">{errorMessage(error, '文件加载失败')}</div>
+  }
+  if (kind === 'image') {
     return (
       <div className="p-4">
         <img src={url} alt={file.filename} className="max-w-full rounded-lg border border-border" />
       </div>
     )
   }
-  if (ext === 'pdf') {
-    return <iframe src={url} title={file.filename} className="h-[60vh] w-full rounded-lg border border-border bg-bg" />
-  }
+  return (
+    <iframe
+      src={url}
+      title={file.filename}
+      className="h-[60vh] w-full rounded-lg border border-border bg-bg"
+    />
+  )
+}
+
+export function FilePreview({ file }: { file: FileItem }) {
+  const ext = fileExt(file.filename)
+
+  if (['md', 'txt', 'csv'].includes(ext)) return <TextPreview file={file} />
+  if (['png', 'jpg', 'jpeg', 'svg'].includes(ext)) return <BlobPreview file={file} kind="image" />
+  if (ext === 'pdf') return <BlobPreview file={file} kind="pdf" />
   return <div className="p-4 text-[13px] text-text-2">该格式不支持预览，请下载查看。</div>
 }

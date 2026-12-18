@@ -6,13 +6,14 @@ from pydantic_ai.messages import WorkspaceRef
 
 from app.core.exceptions import (
     BudgetExhausted,
+    ConcurrencyLimitExceeded,
     ConversationBusy,
     ConversationNotFound,
     RunStartFailed,
 )
-from app.locks import ConversationLocks
+from app.locks import ConversationLocks, UserRunLimiter
 from app.services.chat_service import ChatService
-from tests.fakes import FakeAgents, FakeConversationRepo, FakeHistory
+from tests.fakes import FakeAgents, FakeApprovals, FakeConversationRepo, FakeHistory
 
 USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
@@ -71,19 +72,23 @@ def env():
         workspace_ref=None,
     )
     locks = ConversationLocks()
+    user_limiter = UserRunLimiter(3)
     agents = FakeAgents()
     history = FakeHistory()
     runs = FakeRuns()
     budget = FakeBudget()
     sandbox = FakeSandbox()
+    approvals = FakeApprovals()
     service = ChatService(
         conversations=conversations,
         locks=locks,
+        user_limiter=user_limiter,
         agents=agents,
         history=history,
         runs=runs,
         budget=budget,
         sandbox=sandbox,
+        approvals=approvals,
         request_limit=200,
     )
     return (
@@ -96,12 +101,14 @@ def env():
         service,
         budget,
         sandbox,
+        approvals,
+        user_limiter,
     )
 
 
 @pytest.mark.asyncio
 async def test_begin_locks_conversation_and_creates_run(env):
-    _, conversation, locks, _, history, runs, service, _, sandbox = env
+    _, conversation, locks, _, history, runs, service, _, sandbox, _, _ = env
     session = await service.begin(conversation.id, USER_ID)
     assert session.conversation_id == conversation.id
     assert session.agent is not None
@@ -118,7 +125,7 @@ async def test_begin_locks_conversation_and_creates_run(env):
 
 @pytest.mark.asyncio
 async def test_begin_passes_workspace_ref_when_container_available(env):
-    _, conversation, _, _, _, _, service, _, sandbox = env
+    _, conversation, _, _, _, _, service, _, sandbox, _, _ = env
     conversation.workspace_ref = "docker:pydantic-ai-abc123"
 
     session = await service.begin(conversation.id, USER_ID)
@@ -129,7 +136,7 @@ async def test_begin_passes_workspace_ref_when_container_available(env):
 
 @pytest.mark.asyncio
 async def test_begin_drops_workspace_ref_when_container_is_gone(env):
-    _, conversation, _, _, _, _, service, _, sandbox = env
+    _, conversation, _, _, _, _, service, _, sandbox, _, _ = env
     conversation.workspace_ref = "docker:pydantic-ai-abc123"
     sandbox.is_available = False
 
@@ -141,7 +148,7 @@ async def test_begin_drops_workspace_ref_when_container_is_gone(env):
 
 @pytest.mark.asyncio
 async def test_begin_ignores_legacy_workspace_ref(env):
-    _, conversation, _, _, _, _, service, _, sandbox = env
+    _, conversation, _, _, _, _, service, _, sandbox, _, _ = env
     conversation.workspace_ref = str(conversation.id)
 
     session = await service.begin(conversation.id, USER_ID)
@@ -152,14 +159,14 @@ async def test_begin_ignores_legacy_workspace_ref(env):
 
 @pytest.mark.asyncio
 async def test_begin_missing_conversation(env):
-    _, _, _, _, _, _, service, _, _ = env
+    _, _, _, _, _, _, service, _, _, _, _ = env
     with pytest.raises(ConversationNotFound):
         await service.begin(uuid.uuid4(), USER_ID)
 
 
 @pytest.mark.asyncio
 async def test_begin_rejects_when_budget_exhausted(env):
-    _, conversation, locks, _, _, runs, service, budget, _ = env
+    _, conversation, locks, _, _, runs, service, budget, _, _, _ = env
     budget.remaining = Decimal("0.001")
     with pytest.raises(BudgetExhausted) as exc_info:
         await service.begin(conversation.id, USER_ID)
@@ -171,7 +178,7 @@ async def test_begin_rejects_when_budget_exhausted(env):
 
 @pytest.mark.asyncio
 async def test_begin_releases_lock_and_fails_run_when_agent_fails(env):
-    _, conversation, locks, agents, _, runs, service, _, _ = env
+    _, conversation, locks, agents, _, runs, service, _, _, _, _ = env
     agents.fail = True
     with pytest.raises(RunStartFailed):
         await service.begin(conversation.id, USER_ID)
@@ -181,7 +188,7 @@ async def test_begin_releases_lock_and_fails_run_when_agent_fails(env):
 
 @pytest.mark.asyncio
 async def test_abort_fails_run_and_releases_lock(env):
-    _, conversation, locks, _, _, runs, service, _, _ = env
+    _, conversation, locks, _, _, runs, service, _, _, _, _ = env
     session = await service.begin(conversation.id, USER_ID)
     await service.abort(session, "boom")
     assert runs.failed == [(session.run_id, "request_error")]
@@ -190,7 +197,7 @@ async def test_abort_fails_run_and_releases_lock(env):
 
 @pytest.mark.asyncio
 async def test_wrap_stream_releases_lock_after_normal_end(env):
-    _, conversation, locks, _, _, runs, service, _, _ = env
+    _, conversation, locks, _, _, runs, service, _, _, _, _ = env
     session = await service.begin(conversation.id, USER_ID)
 
     async def source():
@@ -205,7 +212,7 @@ async def test_wrap_stream_releases_lock_after_normal_end(env):
 
 @pytest.mark.asyncio
 async def test_wrap_stream_marks_failure_on_error(env):
-    _, conversation, locks, _, _, runs, service, _, _ = env
+    _, conversation, locks, _, _, runs, service, _, _, _, _ = env
     session = await service.begin(conversation.id, USER_ID)
 
     async def broken():
@@ -216,3 +223,57 @@ async def test_wrap_stream_marks_failure_on_error(env):
         [chunk async for chunk in service.wrap_stream(session, broken())]
     assert runs.failed == [(session.run_id, "stream_error")]
     assert str(conversation.id) not in locks._locks
+
+
+@pytest.mark.asyncio
+async def test_begin_rejects_when_user_concurrency_limit_reached(env):
+    _, conversation, locks, _, _, runs, service, _, _, _, limiter = env
+    for i in range(limiter.max_runs):
+        limiter.acquire(str(USER_ID), f"other-{i}")
+
+    with pytest.raises(ConcurrencyLimitExceeded) as exc_info:
+        await service.begin(conversation.id, USER_ID)
+
+    assert exc_info.value.status_code == 429
+    assert "上限" in exc_info.value.message
+    assert runs.started == []
+    assert str(conversation.id) not in locks._locks
+    assert limiter.active(str(USER_ID)) == limiter.max_runs
+
+
+@pytest.mark.asyncio
+async def test_abort_releases_user_slot(env):
+    _, conversation, _, _, _, _, service, _, _, _, limiter = env
+    session = await service.begin(conversation.id, USER_ID)
+    assert limiter.active(str(USER_ID)) == 1
+
+    await service.abort(session, "boom")
+
+    assert limiter.active(str(USER_ID)) == 0
+
+
+@pytest.mark.asyncio
+async def test_wrap_stream_releases_user_slot(env):
+    _, conversation, _, _, _, _, service, _, _, _, limiter = env
+    session = await service.begin(conversation.id, USER_ID)
+
+    async def source():
+        yield b"a"
+
+    _ = [chunk async for chunk in service.wrap_stream(session, source())]
+
+    assert limiter.active(str(USER_ID)) == 0
+
+
+def test_user_run_limiter_is_per_user_and_idempotent():
+    limiter = UserRunLimiter(1)
+    limiter.acquire("u1", "a")
+    limiter.acquire("u2", "b")
+    with pytest.raises(ConcurrencyLimitExceeded):
+        limiter.acquire("u1", "c")
+    limiter.acquire("u1", "a")  # 同一 token 重复占用幂等
+    limiter.release("u1", "a")
+    limiter.release("u1", "a")  # 重复释放无害
+    limiter.acquire("u1", "c")
+    assert limiter.active("u1") == 1
+    assert limiter.active("u2") == 1

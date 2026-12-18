@@ -60,13 +60,14 @@
 | C1 | 错误格式：REST 统一 `{"code": "...", "message": "..."}` + HTTP 状态码；SSE 流内错误走协议错误块 |
 | C2 | 新建会话：立刻建空会话拿 UUID；发首条消息后自动改标题；空会话可删 |
 | C3 | 上传规则：pdf / csv / xlsx / txt / md / png / jpg；单文件 ≤20MB；每会话 ≤10 个、累计 ≤200MB；重名加 `-2`；上传即登记 files |
-| C4 | 同会话并发：同时只允许一个 run；前端发送中禁用输入，后端内存锁兜底（单进程） |
+| C4 | 同会话并发：同时只允许一个 run；前端发送中禁用输入，后端内存锁兜底（单进程）；阶段 3 多实例换 Redis/数据库锁。另按用户限制同时运行的会话数（`MAX_CONCURRENT_RUNS_PER_USER`，默认 3，进程内计数，超出 429 `concurrency_limit`） |
 | C5 | 阶段 1 的"停止"：断开连接；runs 标 `cancelled`；本轮历史不保存，用户可重发 |
 | C6 | 成本记录：`on_complete` 用 `result.usage()` + genai-prices 写 runs；算不出记 0 并打日志 |
 | C7 | 启动顺序：postgres 健康检查通过 → backend 先 `alembic upgrade head` 再起 uvicorn |
 | C8 | 后端目录：按层扁平命名 `api · core · schemas · services · repositories · models · db · dependencies · agents · storage · harness · locks.py · utils`；repository 不 commit、service 管事务、错误统一在 `core/exceptions.py`；不引入 Protocol 端口与 UnitOfWork；依赖方向由 `tests/test_architecture.py` 守护 |
 | C9 | 认证与会话：邮箱 + 密码（密码用标准库 scrypt 加盐哈希）；`auth_sessions` 表只存会话 token 的 SHA-256 哈希与过期时间（默认 30 天）；登录态用 HttpOnly + SameSite=Lax Cookie（`wb_session`，HTTPS 后开 `COOKIE_SECURE`）；所有会话/文件/聊天接口按 `current_user` 的 `user_id` 校验归属，越权统一返回 404 |
 | C10 | 沙箱：每会话一个 Docker 容器（`DockerContainer`，镜像 `workbench-sandbox:local`：Python 3.13 + B4 库 + node/rg/git + `fonts-noto-cjk`，非 root uid 1000）；会话工作区目录通过工作区命名卷的 `volume-subpath=<conversation_id>` 挂到容器 `/workspace`（容器只看到自己会话的 inputs/outputs，后端读写同一份文件）；`conversations.workspace_ref` 存 `docker:<容器名>`，下一轮/审批 `workspace=ref` 挂回旧容器；run 结束后回写 `result.workspace.ref`；删除会话销毁容器并删目录；闲置（默认 30 分钟）与孤儿容器定时回收（工作区文件保留，下次对话新建容器挂回同一目录）；默认 `--network none`（D15），加 `--memory/--cpus/--pids-limit` 限额 |
+| C11 | 权限与审批：`Permissions(mode="auto")` 只保留只读命令 `allow` 规则（ls/pwd/cat/head/tail/wc/grep/rg/git status/diff/log、`python --version`、`node --version`），危险命令靠 harness 默认 `ask_commands` 正则（`rm -rf/-f`、`git push`、`git reset --hard/clean`、`sudo`、`curl/wget/ssh/scp/...`、装包、`mkfs/dd`）触发审批，并映射中文原因；审批挂起落 `pending_approvals`（`expires_at` 默认 10 分钟），「本次会话内总是允许」写 `remembered_permissions` 并在 `AgentRegistry` 进程内即时生效；后台 `ApprovalReaper` 每 30 秒扫描过期审批，用 `ToolDenied("审批超时…")` 让 Agent 换方案收尾；前端 `ApprovalCard` 按 `expires_at` 倒计时归零自动拒绝 |
 
 ## 五、U 前端（原 D 组）
 
@@ -84,11 +85,11 @@
 
 | 编号 | 约定 |
 |---|---|
-| E1 | Compose 服务都在自定义内网 `pydantic-ai`（compose 里 `name: pydantic-ai` 固定网络名）：nginx（唯一对外，映射 80；443 阶段 2 上 HTTPS 再加，静态 + 反代 `/api`）、backend（8000 仅内网，挂 `/var/run/docker.sock` 调宿主机 Docker 起每会话沙箱容器）、postgres（5432 仅内网，不映射宿主端口）；另有只跑 `true` 就退出的 `sandbox` 服务，仅用于让 `docker compose up --build` 顺带构建 `workbench-sandbox:local` 镜像（backend `depends_on` 等它完成）；账号密码统一放 `.env` 的 `POSTGRES_*`；backend/nginx 有 healthcheck，nginx 等 backend 健康后再启动；日志 json-file 10m×3；基础镜像固定小版本 |
+| E1 | Compose 服务都在自定义内网 `pydantic-ai`（compose 里 `name: pydantic-ai` 固定网络名）：nginx（唯一对外，默认映射 80；HTTPS 用 `docker-compose.https.yml` 覆盖加 443 与证书，静态 + 反代 `/api`）、backend（8000 仅内网，挂 `/var/run/docker.sock` 调宿主机 Docker 起每会话沙箱容器）、postgres（5432 仅内网，不映射宿主端口）；另有只跑 `true` 就退出的 `sandbox` 服务，仅用于让 `docker compose up --build` 顺带构建 `workbench-sandbox:local` 镜像（backend `depends_on` 等它完成）；账号密码统一放 `.env` 的 `POSTGRES_*`；backend/nginx 有 healthcheck，nginx 等 backend 健康后再启动；日志 json-file 10m×3；基础镜像固定小版本 |
 | E2 | nginx：`proxy_buffering off`、`proxy_read_timeout 3600s`、`client_max_body_size 25m`、HTTP/1.1 |
 | E3 | 镜像：`backend/Dockerfile`（`python:3.13.18-slim` + `uv:0.14.0` 多阶段 + apt 装 `docker-cli`）、`frontend/Dockerfile`（`node:22.24-alpine` 构建 `dist/` 后拷进 `nginx:1.31.11-alpine`，同时托管静态文件并反代 `/api`）、`sandbox/Dockerfile`（`python:3.13.18-slim` + B4 库 + node/rg/git + `fonts-noto-cjk`，非 root `sandbox` uid 1000）；nginx 配置放 `deploy/nginx/nginx.conf`，compose 只读挂载整个 `deploy/nginx` 目录 |
 | E4 | 卷与配置：命名卷 `pgdata`、`workspaces`（固定名 `pydantic-ai_pgdata`、`pydantic-ai_workspaces`）；backend 用 `SANDBOX_WORKSPACE_VOLUME=pydantic-ai_workspaces` 让沙箱容器按卷子路径挂工作区（本机直接跑 backend 时留空，改为 bind mount `WORKSPACE_ROOT/<会话 ID>`）；`.env` 用 env_file 注入，不进镜像 |
-| E5 | 访问：本地 `http://localhost`（80），不做 HTTPS；阶段 2 上线再加 443 映射与证书 |
+| E5 | 访问：本地默认 `http://localhost`（80）；对外上线用 `docker-compose.https.yml` + `deploy/https/nginx.conf`（证书放 `deploy/https/certs/`，不进 git）启用 443、80→443 跳转与 HSTS，并把 `COOKIE_SECURE` 设为 `true` |
 
 ## 七、F 验收与质量
 
@@ -96,8 +97,8 @@
 |---|---|
 | F1 | 验收任务：阶段 0 写 `docs/acceptance-tasks.md`（T1–T5 的输入文件、提示词、期望产物） |
 | F2 | 自动验收：阶段 1 写 `scripts/acceptance.py` 半自动跑 T1–T5 并打印结果 |
-| F3 | 测试分层：单测/接口用 TestModel 离线跑；真模型只用于验收任务；CI 阶段 2 再加 |
-| F4 | 日志：stdout + Logfire；阶段 1 不建 audit_logs 表 |
+| F3 | 测试分层：单测/接口用 TestModel 离线跑；真模型只用于验收任务；CI 在 `.github/workflows/ci.yml`（push main / PR：后端 ruff + pytest，前端 build + vitest，不依赖密钥） |
+| F4 | 日志：stdout + Logfire；阶段 1 不建 audit_logs 表；阶段 2 已建 `audit_logs`（迁移 0004），记录审批/删除/花费 |
 
 ## 八、G 安全
 
@@ -106,7 +107,7 @@
 | G1 | 上传与路径：文件名清洗；文件接口只接受 workspace 内相对路径，规范化后校验前缀，防路径穿越 |
 | G2 | 密钥：`.env` 权限 600、进 `.gitignore`、不进镜像、不打印日志 |
 | G3 | 阶段 1 只在本机可信环境跑（LocalWorkspace 不是沙箱），不暴露公网；对外开放必须先做完阶段 2 |
-| G4 | 提示注入/内容安全：阶段 2 上 PromptInjectionDefender + Guardrails；阶段 1 靠本机可信 + 危险操作审批 |
+| G4 | 提示注入/内容安全：阶段 2 已上 `PromptInjectionDefender(block_high_risk=True)` + `Guardrails`（输入/输出/工具结果密钥脱敏）；上传文本文件用 `ArtifactScanner` 拦截注入/凭证外泄/隐藏字符，二进制文件校验文件头；阶段 1 靠本机可信 + 危险操作审批 |
 
 ## 变更记录
 
@@ -136,3 +137,32 @@
   - 删除会话销毁容器（`DockerContainer.destroy`）并删目录；`SandboxReaper` 定时回收闲置会话容器与无主孤儿容器，清空 `workspace_ref`（工作区文件保留，下次对话新容器挂回同一目录）。
   - backend 镜像装 `docker-cli`，compose 挂 `/var/run/docker.sock`（能访问 socket 即拥有宿主机 Docker 管理权限，仅本机/可信内网；Docker 容器不是强安全边界）。
   - 新增 `tests/test_sandbox.py`、`tests/test_sandbox_reaper.py` 并适配 `test_chat_service` / `test_conversation_service` / `test_storage`；`scripts/acceptance.py` 新增 `--scenario sandbox`。
+- 2026-12-19 阶段 2 权限规则细化与审批超时（C11 新增）：
+  - `agents/permissions.py`：只读命令 `allow` 规则 + harness 默认 `ask_commands`（不再手写 `ask` 规则，避免含 `;`/引号的复杂命令被误审）；`command_reason()` 给危险命令映射中文原因。
+  - 新表 `pending_approvals`（待审批/已处理/超时/被新审批取代）与 `remembered_permissions`（会话内总是允许），迁移 0003；`GET /api/conversations/{id}/approvals` 返回待审批与剩余秒数，`POST .../approvals/{tool_call_id}/remember` 标记记住。
+  - 审批回传在 `api/chat.py` 解析 `approval-responded` 后由 `ApprovalService.prepare_results` 构造带 `approval_metadata("person", remember=...)` 的 `DeferredToolResults`（而非直接用 adapter 推导的结果，否则会丢失 `remember`）；批准且记住时同步写入 `AgentRegistry` 进程内集合，后续同会话同命令不再询问。
+  - `ApprovalReaper` 定时把超时（`APPROVAL_TIMEOUT_MINUTES=10`）待审批以 `ToolDenied` 回填并续跑 Agent，异常时把 run 标失败；`APPROVAL_REAP_INTERVAL_SECONDS=30`。
+  - 前端 `ApprovalCard` 增加原因、影响范围、按服务端 `expires_at` 倒计时（归零自动拒绝）与失败回滚；`scripts/acceptance.py --scenario approval` 扩到 13 项（含「总是允许」后同命令不再弹审批）。
+- 2026-12-19 阶段 2 并发上限与安全加固：
+  - 新增 `UserRunLimiter`（`app/locks.py`，进程内每用户同时运行上限，默认 3，超出 429 `concurrency_limit`），`ChatService.begin` 与 `ApprovalReaper` 续跑都占名额；`MAX_CONCURRENT_RUNS_PER_USER` 配置。
+  - 依赖加 `pydantic-ai-harness[prompt-injection-defender]`（`stackone-defender`）；新增 `app/agents/guardrails.py`：`InputGuardrail`/`OutputGuardrail`/`ToolGuardrail` 用 `redact_secrets` 脱敏，`PromptInjectionDefender(block_high_risk=True)` 拦截高风险工具结果。
+  - 上传校验补强：`ensure_content_matches` 校验 pdf/png/jpg/xlsx 文件头；`scan_text_upload` 用 `ArtifactScanner` 扫描 txt/md/csv 的提示注入/凭证外泄/隐藏字符并拒绝。
+  - `RequireVerification` 与 `Goal` 评估后不启用：通用任务（写报告、清洗数据）没有统一“检查命令”，强制验证会让纯文本交付多绕几轮；`Goal` 属于任务规划能力，与阶段 2 安全目标无关，留待阶段 4 评估。
+- 2026-12-19 阶段 2 产物短时效签名下载：
+  - 产物仍存本地持久卷（单机阶段 2 够用，对象存储留待多机/云部署）；新增 `POST /api/files/{id}/download-url`（登录 + 归属校验）返回 `/api/downloads/{id}?expires=<ts>&sig=<hmac>`（默认 300 秒），`GET /api/downloads/{id}` 校验 HMAC 与过期时间后直接下载（无需 Cookie），文件/会话删除后 404。
+  - 签名密钥 `DOWNLOAD_URL_SECRET`（留空时启动随机生成，重启旧链接失效）、`DOWNLOAD_URL_TTL_SECONDS`（默认 300）；实现见 `app/utils/signing.py` 与 `FileService.create_download_url/read_signed`。
+- 2026-12-19 阶段 2 审计日志：
+  - 新增 `audit_logs` 表（迁移 0004，`AuditLog` 模型 + `AuditRepository`）；写入与业务变更同事务：`approval.approved/denied/remembered/expired`、`conversation.delete`、`run.completed`（含模型、步数、tokens、cost_usd）、`run.failed/cancelled`。
+  - 新增 `GET /api/audit-logs`（登录用户查看自己的最近审计记录，`AuditService.list_for_user`）；F4 的“阶段 1 不建 audit_logs”由阶段 2 完成。
+- 2026-12-19 阶段 2 体验补齐（A3/A4/A7 落地）：
+  - 暗色主题：`useTheme`（localStorage `wb-theme`，切换 `html.dark` 与 `color-scheme`），顶栏月亮/太阳按钮；`index.html` 的 `color-scheme` 改为 `light dark`。
+  - 重新生成：最后一条 assistant 消息下显示“重新生成”按钮，调用 `useChat().regenerate({ messageId })`；服务端由 `VercelAIAdapter` 处理 `regenerate-message`（历史截到该轮用户消息前，旧轮次保留为分支）。
+  - 多模型：`AVAILABLE_MODELS`（默认 `deepseek:deepseek-v4-pro,deepseek:deepseek-flash`）经 `/api/config` 的 `models` 返回；`PATCH /api/conversations/{id}` 切换会话模型（`UnsupportedModel` 400）；`AgentRegistry.get(cid, model)` 按模型缓存并在切换时重建，`factory.build_model(name)` 创建模型。
+- 2026-12-19 阶段 2 部署（E1/E5/F3 更新）：
+  - HTTPS：`docker-compose.https.yml` 覆盖 nginx（`443:443`、挂载 `deploy/https/nginx.conf` 与 `deploy/https/certs/`、健康检查改探 https），80 全部 301 到 https，TLS 1.2/1.3 + HSTS；证书目录与 `backups/` 进 `.gitignore`；启用后 `.env` 设 `COOKIE_SECURE=true`。
+  - 备份：`scripts/backup_db.sh` 用 `pg_dump --format=custom` 导出到 `backups/workbench-<时间>.dump`，默认保留最近 14 份；恢复与 crontab 说明见 backend.md §10.7。
+  - CI：`.github/workflows/ci.yml`（backend：`uv sync --frozen` + ruff check/format + pytest；frontend：`npm ci` + build + vitest）。
+- 2026-12-19 阶段 2 最终验收与修复：
+  - 修复 `ApprovalReaper` 超时续跑时审计缺失：`RunService.complete` 会把仍为 pending 的旧审批标成 superseded，导致随后的 `_mark_expired` 找不到 pending 行、写不到 `approval.expired`；改为先把超时审批标 expired 并写审计，再落库本轮结果（新增回归单测）。
+  - 后端镜像构建改为 `uv export --frozen` 导出锁文件精确版本 + 哈希后从 `UV_INDEX_URL`（默认清华镜像）安装，避免国内直连 files.pythonhosted.org 长时间卡住；版本仍由 `uv.lock` 锁定。
+  - 验收脚本新增 `--scenario features`（多模型/重新生成/签名下载/上传扫描/审计）、`--scenario concurrency`（每用户并发上限）、`--scenario budget`（预算耗尽后 429）、`--scenario approval-timeout`（审批超时自动拒绝并续跑）；全部通过，记录见 acceptance-tasks.md。

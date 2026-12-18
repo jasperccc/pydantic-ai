@@ -8,10 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.registry import AgentRegistry
 from app.core.config import settings
-from app.core.exceptions import ConversationNotFound
+from app.core.exceptions import ConversationNotFound, UnsupportedModel
 from app.harness.store import HarnessConversationHistory
 from app.locks import ConversationLocks
 from app.models import Conversation
+from app.repositories.audit_repository import AuditRepository
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.run_repository import RunRepository, UsageTotals
 from app.sandbox.docker import DockerSandbox
@@ -77,6 +78,20 @@ class ConversationService:
         totals = await self._runs.usage_summary(conversation_id)
         return conversation, totals
 
+    async def update_model(
+        self, conversation_id: uuid.UUID, user_id: uuid.UUID, model: str
+    ) -> Conversation:
+        conversation = await self.get(conversation_id, user_id)
+        if model not in settings.model_options:
+            raise UnsupportedModel(model, settings.model_options)
+        if conversation.model != model:
+            conversation.model = model
+            # 让 AgentRegistry 下次按新模型重新装配 Agent
+            self._agents.drop(str(conversation_id))
+            await self._db.commit()
+            await self._db.refresh(conversation)
+        return conversation
+
     async def messages(
         self, conversation_id: uuid.UUID, user_id: uuid.UUID
     ) -> list[dict[str, Any]]:
@@ -97,6 +112,12 @@ class ConversationService:
             )
         self._agents.drop(cid)
         self._locks.drop(cid)
+        AuditRepository(self._db).record(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            action="conversation.delete",
+            detail={"title": conversation.title},
+        )
         await self._conversations.delete(conversation)
         await self._db.commit()
         if workspace_ref is not None:
