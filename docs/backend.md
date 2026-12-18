@@ -35,37 +35,61 @@
 
 ## 3. 目录结构（`backend/`）
 
+已按分层落地，完整规则见 [backend-architecture.md](backend-architecture.md)。
+
 ```
 backend/
 ├── pyproject.toml
+├── Dockerfile
 ├── alembic.ini
 ├── alembic/
+│   ├── env.py
 │   └── versions/                 # 迁移脚本（自动生成 + 手改）
 ├── app/
-│   ├── main.py                   # FastAPI 实例、lifespan（建连接池/Agent）、路由挂载、异常处理
-│   ├── config.py                 # pydantic-settings 读 .env
-│   ├── db.py                     # asyncpg 池 + SQLAlchemy async engine/session
-│   ├── models.py                 # ORM 表定义
-│   ├── schemas.py                # Pydantic 请求/响应模型
-│   ├── api/
-│   │   ├── chat.py               # POST /api/conversations/{id}/chat（SSE）
-│   │   ├── conversations.py      # 会话增删查
-│   │   ├── files.py              # 上传 inputs、列出/下载 outputs
-│   │   └── health.py
-│   ├── services/
-│   │   ├── agent_service.py      # 装配 Agent：模型 + Coder + 各能力 + instructions
+│   ├── main.py                   # create_app、lifespan 组装 infra、注册路由与异常处理器
+│   ├── core/                     # 横切关注点
+│   │   ├── config.py             # Settings（读 .env）
+│   │   ├── errors.py             # AppError + ErrorCode + 全局异常处理器
+│   │   └── observability.py      # Logfire 初始化
+│   ├── domain/                   # 纯规则，不碰 IO / DB
+│   │   ├── errors.py             # 领域异常（ConversationNotFound / FileTooLarge ...）
+│   │   ├── naming.py             # 文件名清洗、去重命名
+│   │   ├── files.py              # 允许的后缀、MIME 判断、产物大小上限
+│   │   ├── pricing.py            # usage → 美元成本
+│   │   └── title.py              # 首条消息生成标题
+│   ├── application/              # 用例编排 + 事务边界
+│   │   ├── ports.py              # Protocol：Repository / UnitOfWork / Storage / Locks / AgentFactory / ConversationHistory
+│   │   ├── chat_service.py       # 会话锁、run 开始、流包装、结束/取消
 │   │   ├── conversation_service.py
-│   │   ├── run_service.py        # run 开始/结束落库、用量与成本
-│   │   ├── file_service.py       # 上传落盘、扫描 outputs、登记 files 表
-│   │   └── workspace_service.py  # 阶段 1 本地目录；阶段 2 换 Docker 沙箱
-│   ├── agents/
-│   │   ├── instructions.py       # 系统指令（design.md B1 的初稿）
-│   │   └── tools.py              # 自定义工具（如有）
-│   └── workers/                  # 阶段 3：后台运行（先留空）
-└── tests/
+│   │   ├── file_service.py       # 上传配额、outputs 对账（reconcile_outputs）
+│   │   └── run_service.py        # run 状态机与落库
+│   ├── api/                      # 接口层：只做 HTTP
+│   │   ├── deps.py               # 依赖组装（唯一同时 import api/application/infra 的地方）
+│   │   ├── schemas.py            # HTTP 请求/响应模型
+│   │   └── routers/
+│   │       ├── chat.py           # POST /api/conversations/{id}/chat（SSE）
+│   │       ├── conversations.py  # 会话增删查 + messages
+│   │       ├── files.py          # 上传 inputs、列出/下载 outputs
+│   │       └── health.py         # /health、/config
+│   └── infra/                    # 适配层：实现 application/ports.py 的端口
+│       ├── db/
+│       │   ├── engine.py         # SQLAlchemy async engine + SessionLocal
+│       │   ├── models.py         # ORM 表定义
+│       │   ├── uow.py            # SqlAlchemyUnitOfWork
+│       │   └── repositories/     # users / conversations / runs / files
+│       ├── storage/
+│       │   └── local.py          # LocalStorage（阶段 2 换沙箱/对象存储）
+│       ├── agents/
+│       │   ├── instructions.py   # 系统指令（design.md B1）
+│       │   ├── factory.py        # build_model / build_agent
+│       │   └── registry.py       # AgentRegistry（按会话缓存，有上限）
+│       ├── harness/
+│       │   └── store.py          # HarnessConversationHistory（包装 PostgresConversationStore）
+│       └── locks.py              # ConversationLocks（进程内；阶段 3 换 DB 锁）
+└── tests/                        # domain / application（假实现）/ infra 测试
 ```
 
-分层规则：**api 只做参数校验和调 service；service 写业务逻辑；models 只管表；Agent 装配集中在 `agents/` 和 `services/agent_service.py`**，不散落在路由里。
+分层规则（详见 [backend-architecture.md](backend-architecture.md)）：**api 只做 HTTP 参数解析和调用用例；application 负责用例编排与事务（只有这里 commit）；domain 是纯规则；infra 实现端口（repository / storage / agent / harness / locks）；依赖方向 `api → application → domain`，`infra → application.ports / domain`，组装只在 `main.py` 与 `api/deps.py`**。
 
 ## 4. 请求流程与骨架代码
 

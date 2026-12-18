@@ -33,3 +33,7 @@ dev = [
 
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI 的 Depends/File 写在默认参数里是官方惯用写法
+"app/api/**" = ["B008"]

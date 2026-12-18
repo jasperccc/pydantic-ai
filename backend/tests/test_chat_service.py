@@ -1,0 +1,125 @@
+import uuid
+
+import pytest
+
+from app.application.chat_service import ChatService
+from app.domain.errors import ConversationBusy, RunStartFailed
+from app.infra.locks import ConversationLocks
+from tests.fakes import FakeAgents, FakeHistory, FakeUoW
+
+USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+
+class FakeRuns:
+    def __init__(self):
+        self.started = []
+        self.completed = []
+        self.failed = []
+        self.cancelled = []
+
+    async def start(self, conversation_id, user_id, model):
+        run_id = uuid.uuid4()
+        self.started.append((conversation_id, model))
+        return run_id
+
+    async def complete(self, run_id, conversation_id, result):
+        self.completed.append(run_id)
+
+    async def fail(self, run_id, error_code, error_message=None):
+        self.failed.append((run_id, error_code))
+
+    async def cancel(self, run_id):
+        self.cancelled.append(run_id)
+
+
+@pytest.fixture
+def env():
+    uow = FakeUoW()
+    conversation = uow.conversations.create(
+        id=uuid.uuid4(),
+        user_id=USER_ID,
+        title="新会话",
+        model="deepseek:deepseek-v4-pro",
+        workspace_ref="x",
+    )
+    locks = ConversationLocks()
+    agents = FakeAgents()
+    history = FakeHistory()
+    runs = FakeRuns()
+    service = ChatService(
+        uow, locks=locks, agents=agents, history=history, runs=runs, request_limit=200
+    )
+    return uow, conversation, locks, agents, history, runs, service
+
+
+@pytest.mark.asyncio
+async def test_begin_locks_conversation_and_creates_run(env):
+    _, conversation, locks, _, history, runs, service = env
+    session = await service.begin(conversation.id, USER_ID)
+    assert session.conversation_id == conversation.id
+    assert session.agent is not None
+    assert session.conversation_store is history.raw_store
+    assert len(runs.started) == 1
+    assert str(conversation.id) in locks._locks
+
+    with pytest.raises(ConversationBusy):
+        await service.begin(conversation.id, USER_ID)
+    assert len(runs.started) == 1
+
+
+@pytest.mark.asyncio
+async def test_begin_missing_conversation(env):
+    _, _, _, _, _, _, service = env
+    from app.domain.errors import ConversationNotFound
+
+    with pytest.raises(ConversationNotFound):
+        await service.begin(uuid.uuid4(), USER_ID)
+
+
+@pytest.mark.asyncio
+async def test_begin_releases_lock_and_fails_run_when_agent_fails(env):
+    _, conversation, locks, agents, _, runs, service = env
+    agents.fail = True
+    with pytest.raises(RunStartFailed):
+        await service.begin(conversation.id, USER_ID)
+    assert runs.failed and runs.failed[0][1] == "request_error"
+    assert str(conversation.id) not in locks._locks
+
+
+@pytest.mark.asyncio
+async def test_abort_fails_run_and_releases_lock(env):
+    _, conversation, locks, _, _, runs, service = env
+    session = await service.begin(conversation.id, USER_ID)
+    await service.abort(session, "boom")
+    assert runs.failed == [(session.run_id, "request_error")]
+    assert str(conversation.id) not in locks._locks
+
+
+@pytest.mark.asyncio
+async def test_wrap_stream_releases_lock_after_normal_end(env):
+    _, conversation, locks, _, _, runs, service = env
+    session = await service.begin(conversation.id, USER_ID)
+
+    async def source():
+        yield b"a"
+        yield b"b"
+
+    chunks = [chunk async for chunk in service.wrap_stream(session, source())]
+    assert chunks == [b"a", b"b"]
+    assert runs.failed == [(session.run_id, "stream_ended")]
+    assert str(conversation.id) not in locks._locks
+
+
+@pytest.mark.asyncio
+async def test_wrap_stream_marks_failure_on_error(env):
+    _, conversation, locks, _, _, runs, service = env
+    session = await service.begin(conversation.id, USER_ID)
+
+    async def broken():
+        yield b"a"
+        raise RuntimeError("stream broken")
+
+    with pytest.raises(RuntimeError):
+        [chunk async for chunk in service.wrap_stream(session, broken())]
+    assert runs.failed == [(session.run_id, "stream_error")]
+    assert str(conversation.id) not in locks._locks

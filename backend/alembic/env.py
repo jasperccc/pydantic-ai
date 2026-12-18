@@ -1,13 +1,13 @@
 import asyncio
 from logging.config import fileConfig
 
-from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from app.config import settings
-from app.models import Base
+from alembic import context
+from app.core.config import settings
+from app.infra.db.models import Base
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url)
