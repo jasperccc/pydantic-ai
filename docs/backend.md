@@ -786,3 +786,4 @@ postgres 健康检查通过 → `sandbox` 服务构建完镜像并退出 → bac
 - **用量看板**：`UsageRepository` 聚合（`FILTER (WHERE ...)` 统计成功数、`case` 计算成功 run 平均成本）；`UsageService.me/overview`，`GET /api/usage/me?days=`、`GET /api/admin/overview?days=`（含 `alerts`）；`require_admin`（`ADMIN_EMAILS` 或 `users.role='admin'`），`/api/auth/me` 返回 `is_admin`。
 - **未做**：MCP 接入、团队/组织、套餐/计费与内容安全外部审核；后续可按 `docs/roadmap.md` 阶段 4 扩展。
 - **测试**：`tests/test_phase4.py`（项目、模板、提示词灰度、记忆、反馈、评测、用量与 SQL 编译）；接口冒烟与管理员总览已在运行环境验证；`scripts/eval_suite.py --task T4` 跑通并落库检查点 16 个快照。
+- **删除上传文件**：`DELETE /api/files/{id}`（204）仅允许删除 `kind=input` 的上传文件（产物返回 400 `invalid_file`），校验归属后删除 `inputs/` 下的物理文件与 `files` 记录；路径越界由 `LocalStorage.delete_input` 拒绝；前端输入框上方的文件标签带移除按钮（运行中禁用）。

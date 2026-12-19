@@ -65,6 +65,7 @@ export function ChatView({
   onChangeModel,
   uploading,
   onUpload,
+  onRemoveFile,
   onOpenFile,
 }: {
   conversation: Conversation
@@ -77,6 +78,7 @@ export function ChatView({
   onChangeModel: (model: string) => void
   uploading: boolean
   onUpload: (file: File) => void
+  onRemoveFile: (file: FileItem) => void
   onOpenFile: (fileId: string) => void
 }) {
   const [input, setInput] = useState('')
@@ -401,6 +403,7 @@ export function ChatView({
         onSubmit={submit}
         onStop={handleStop}
         onUpload={onUpload}
+        onRemoveFile={onRemoveFile}
         busy={busy}
         blocked={hasApprovalRequest}
         uploading={uploading}

@@ -9,6 +9,8 @@ export const filesApi = {
     form.append('file', file)
     return request<FileItem>(`/api/conversations/${conversationId}/files`, { method: 'POST', body: form })
   },
+
+  remove: (fileId: string) => request<void>(`/api/files/${fileId}`, { method: 'DELETE' }),
 }
 
 export function fileContentUrl(fileId: string, download = false): string {

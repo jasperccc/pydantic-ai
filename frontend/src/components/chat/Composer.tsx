@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { ArrowUp, FileText, Paperclip, Square } from 'lucide-react'
+import { ArrowUp, FileText, Paperclip, Square, X } from 'lucide-react'
 import type { AppConfig, FileItem } from '@/api/types'
 import { formatBytes } from '@/lib/format'
 import { Spinner } from '@/components/ui/Spinner'
@@ -21,6 +21,7 @@ export function Composer({
   onSubmit,
   onStop,
   onUpload,
+  onRemoveFile,
   busy,
   blocked,
   uploading,
@@ -36,6 +37,7 @@ export function Composer({
   onSubmit: () => void
   onStop: () => void
   onUpload: (file: File) => void
+  onRemoveFile: (file: FileItem) => void
   busy: boolean
   blocked: boolean
   uploading: boolean
@@ -69,11 +71,21 @@ export function Composer({
           {inputFiles.map((f) => (
             <span
               key={f.id}
-              className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-[12px] text-text-2"
+              className="inline-flex max-w-[260px] items-center gap-1.5 rounded-full border border-border bg-surface py-0.5 pl-2.5 pr-0.5 text-[12px] text-text-2"
             >
               <FileText size={12} className="shrink-0 text-text-3" />
               <span className="truncate">{f.filename}</span>
               <span className="shrink-0 text-text-3">{formatBytes(f.size_bytes)}</span>
+              <button
+                type="button"
+                onClick={() => onRemoveFile(f)}
+                disabled={busy}
+                aria-label={`移除 ${f.filename}`}
+                title="移除这个文件"
+                className="ml-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-danger disabled:opacity-40 sm:h-5 sm:w-5"
+              >
+                <X size={12} />
+              </button>
             </span>
           ))}
         </div>

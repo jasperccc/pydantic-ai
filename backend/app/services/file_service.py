@@ -186,6 +186,24 @@ class FileService:
         await self._get_owned_conversation(conversation_id, user_id)
         return await self._files.list_by_conversation(conversation_id, kind=kind)
 
+    async def delete_input(self, file_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        """删除用户上传的输入文件（仅限 kind=input，产物由 reconcile_outputs 管理）。"""
+        row = await self._files.get(file_id)
+        if row is None:
+            raise FileNotFound()
+        conversation = await self._conversations.get_for_user(
+            row.conversation_id, user_id
+        )
+        if conversation is None:
+            raise FileNotFound()
+        if row.kind != "input":
+            raise InvalidFile("只能删除上传的输入文件")
+        self._storage.delete_input(
+            workspace_key(str(row.conversation_id), conversation.project_id), row.path
+        )
+        await self._files.delete(row)
+        await self._db.commit()
+
     async def read_owned(
         self, file_id: uuid.UUID, user_id: uuid.UUID
     ) -> tuple[FileRecord, bytes]:

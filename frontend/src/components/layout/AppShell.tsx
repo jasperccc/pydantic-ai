@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import type { Conversation, User } from '@/api/types'
+import type { Conversation, FileItem, User } from '@/api/types'
 import { ApiError, errorMessage } from '@/api/client'
 import { cn } from '@/lib/utils'
 import { useActiveConversation } from '@/hooks/useActiveConversation'
@@ -16,7 +16,7 @@ import {
   useDeleteConversation,
   useUpdateConversationModel,
 } from '@/queries/useConversations'
-import { useFiles, useUploadFile } from '@/queries/useFiles'
+import { useDeleteFile, useFiles, useUploadFile } from '@/queries/useFiles'
 import { useRunState } from '@/queries/useRunState'
 import { ChatView } from '@/components/chat/ChatView'
 import { WorkspacePanel } from '@/components/workspace/WorkspacePanel'
@@ -64,6 +64,7 @@ export function AppShell({
   const { mutate: deleteConversation } = useDeleteConversation()
   const { mutate: updateModel, isPending: updatingModel } = useUpdateConversationModel()
   const { mutate: uploadFile, isPending: uploading } = useUploadFile()
+  const { mutate: deleteFile } = useDeleteFile()
   const { mutate: logout, isPending: loggingOut } = useLogout()
 
   const booting = configQuery.isPending || conversationsQuery.isPending
@@ -119,6 +120,23 @@ export function AppShell({
       )
     },
     [activeId, uploadFile],
+  )
+
+  const handleRemoveFile = useCallback(
+    (file: FileItem) => {
+      if (!activeId) return
+      deleteFile(
+        { fileId: file.id, conversationId: activeId },
+        {
+          onSuccess: () => {
+            setSelectedFileId((prev) => (prev === file.id ? null : prev))
+            toast.success(`已移除 ${file.filename}`)
+          },
+          onError: (e) => toast.error(errorMessage(e, '移除文件失败')),
+        },
+      )
+    },
+    [activeId, deleteFile],
   )
 
   const handleOpenFile = useCallback((fileId: string) => {
@@ -262,6 +280,7 @@ export function AppShell({
                 }}
                 uploading={uploading}
                 onUpload={handleUpload}
+                onRemoveFile={handleRemoveFile}
                 onOpenFile={handleOpenFile}
               />
             ) : detailQuery.isError ? (

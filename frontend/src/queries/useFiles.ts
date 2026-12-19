@@ -20,3 +20,14 @@ export function useUploadFile() {
     },
   })
 }
+
+export function useDeleteFile() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ fileId }: { fileId: string; conversationId: string }) =>
+      filesApi.remove(fileId),
+    onSuccess: (_data, { conversationId }) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.files(conversationId) })
+    },
+  })
+}

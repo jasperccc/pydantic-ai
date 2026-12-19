@@ -214,3 +214,59 @@ async def test_create_download_url_requires_owner(env):
         await service.create_download_url(row.id, uuid.uuid4())
     with pytest.raises(FileNotFound):
         await service.create_download_url(uuid.uuid4(), USER_ID)
+
+
+@pytest.mark.asyncio
+async def test_delete_input_removes_row_and_file(env):
+    db, files, storage, conversation, service = env
+    row = await service.save_upload(
+        conversation.id, USER_ID, "a.csv", make_reader(b"a,b\n1,2\n")
+    )
+    target = storage.workspace_path(str(conversation.id)) / "inputs" / "a.csv"
+    assert target.exists()
+
+    await service.delete_input(row.id, USER_ID)
+
+    assert await files.get(row.id) is None
+    assert not target.exists()
+    assert db.commits >= 2
+
+
+@pytest.mark.asyncio
+async def test_delete_input_rejects_other_user_and_outputs(env):
+    _, files, _, conversation, service = env
+    row = await service.save_upload(
+        conversation.id, USER_ID, "a.csv", make_reader(b"a,b\n1,2\n")
+    )
+    with pytest.raises(FileNotFound):
+        await service.delete_input(row.id, uuid.uuid4())
+    assert await files.get(row.id) is not None
+
+    output = files.create(
+        id=uuid.uuid4(),
+        conversation_id=conversation.id,
+        run_id=None,
+        kind="output",
+        path="outputs/report.md",
+        filename="report.md",
+        mime="text/markdown",
+        size_bytes=3,
+        sha256="0" * 64,
+    )
+    with pytest.raises(InvalidFile):
+        await service.delete_input(output.id, USER_ID)
+    assert await files.get(output.id) is not None
+
+
+@pytest.mark.asyncio
+async def test_storage_delete_input_rejects_traversal(tmp_path):
+    from app.core.exceptions import InvalidPath
+
+    storage = LocalStorage(tmp_path)
+    cid = str(uuid.uuid4())
+    storage.ensure_workspace(cid)
+    outside = tmp_path / "secret.txt"
+    outside.write_text("keep")
+    with pytest.raises(InvalidPath):
+        storage.delete_input(cid, "../secret.txt")
+    assert outside.exists()

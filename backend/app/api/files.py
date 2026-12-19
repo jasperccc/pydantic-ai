@@ -62,6 +62,16 @@ async def download_outputs_zip(
     )
 
 
+@router.delete("/files/{file_id}", status_code=204)
+async def delete_file(
+    file_id: uuid.UUID,
+    user: User = Depends(current_user),
+    service: FileService = Depends(get_file_service),
+):
+    await service.delete_input(file_id, user.id)
+    return Response(status_code=204)
+
+
 @router.post("/files/{file_id}/download-url", response_model=SignedDownloadOut)
 async def create_download_url(
     file_id: uuid.UUID,

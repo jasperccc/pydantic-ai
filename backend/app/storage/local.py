@@ -72,6 +72,15 @@ class LocalStorage:
     def input_exists(self, conversation_id: str, filename: str) -> bool:
         return (self._conversation_dir(conversation_id) / "inputs" / filename).exists()
 
+    def delete_input(self, conversation_id: str, rel_path: str) -> None:
+        """删除 inputs/ 下的一个文件；越界路径直接拒绝，文件不存在时静默返回。"""
+        root = self._conversation_dir(conversation_id).resolve()
+        inputs = (root / "inputs").resolve()
+        target = (root / rel_path).resolve()
+        if not target.is_relative_to(inputs):
+            raise InvalidPath()
+        target.unlink(missing_ok=True)
+
     def list_outputs(self, conversation_id: str) -> list[StoredOutput]:
         """递归扫描 outputs/，忽略隐藏文件、缓存目录和超过单文件上限的产物。"""
         root = self._conversation_dir(conversation_id)
