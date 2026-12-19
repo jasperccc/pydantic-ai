@@ -201,3 +201,4 @@ frontend/src/
 - **开合动效**：`Drawer` 改为常驻挂载的 presence 模式——用 CSS `transition` 驱动（遮罩 `opacity` 200ms，面板 `transform` 240ms `cubic-bezier(0.2,0,0,1)`），关闭时先播完退场再卸载，中途反向操作可从当前位置折返；关闭态加 `inert`/`aria-hidden`。桌面内联 `Sidebar`（260px）与 `WorkspacePanel`（380px）同样常驻挂载，外层 `width` 220ms 折叠、内层固定宽度并联动 `translate-x` ±12px + `opacity` 淡出，避免文字重排；收起后 `inert` 防 Tab 进入。`prefers-reduced-motion` 下过渡退化为瞬时。
 - **侧栏信息架构**：品牌区 →「＋ 新建会话」轻量行（透明底、hover `surface-2`、32/40px 行高）→「项目 / 记忆 / 用量」统一 icon+文字导航行 → 分隔线 → 会话列表（今天/昨天/更早，分组标题 11.5px）→ 底部仅账号区。去掉了原底部三列 tab 栏与白盒按钮。
 - **移除上传文件**：`Composer` 的输入文件标签带 `×` 按钮（移动端 28px 触控区，运行中禁用），调用 `DELETE /api/files/{id}`，成功后刷新文件列表并在 toast 中提示；若该文件正被右侧预览则同步清空选中。
+- **空状态模板区**：模板卡片按 3 列（`lg`，6 列网格每张占 2）/ 2 列（`sm`，4 列网格每张占 2）/ 单列（手机）排布，行高统一（`auto-rows-fr`）；数量为奇数时把最后一行居中（2 列时最后一张居中，3 列余 2 张时整体居中）；上传提示改为 `surface-2` 胶囊标签固定在卡片底部（`mt-auto`），图标按模板 id 精确映射；根容器改 `min-h-full` + 上下留白，内容超高时正常滚动而不是被居中裁切。`Composer` 底部安全提示加盾牌图标、`shrink-0` 防止被压缩。

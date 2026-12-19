@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { ArrowUp, FileText, Paperclip, Square, X } from 'lucide-react'
+import { ArrowUp, FileText, Paperclip, ShieldCheck, Square, X } from 'lucide-react'
 import type { AppConfig, FileItem } from '@/api/types'
 import { formatBytes } from '@/lib/format'
 import { Spinner } from '@/components/ui/Spinner'
@@ -63,7 +63,7 @@ export function Composer({
 
   return (
     <div
-      className="mx-auto w-full max-w-[760px] px-3 pb-3 sm:px-6 sm:pb-5"
+      className="mx-auto w-full max-w-[760px] shrink-0 px-3 pb-3 sm:px-6 sm:pb-5"
       style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
     >
       {inputFiles.length > 0 && (
@@ -183,7 +183,8 @@ export function Composer({
           </div>
         </div>
       </div>
-      <p className="mt-1.5 hidden text-center text-[11.5px] text-text-3 sm:mt-2 sm:block sm:text-[12px]">
+      <p className="mt-2 hidden items-center justify-center gap-1.5 text-center text-[12px] leading-5 text-text-3 sm:flex">
+        <ShieldCheck size={13} className="shrink-0" />
         Agent 会实际读写工作区文件并执行命令；危险操作会先请你确认。
       </p>
     </div>
