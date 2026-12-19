@@ -13,8 +13,9 @@ from pydantic_ai import UsageLimits
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agents.deps import AgentDeps
+from app.agents.prompts import resolve_prompt
 from app.agents.registry import AgentRegistry
-from app.core.exceptions import ConcurrencyLimitExceeded, ConversationBusy
+from app.core.exceptions import ConversationBusy
 from app.harness.budget import DailyBudget
 from app.harness.store import HarnessConversationHistory
 from app.locks import ConversationLocks, UserRunLimiter
@@ -26,6 +27,7 @@ from app.sandbox.docker import DockerSandbox
 from app.services.approval_service import build_timeout_results
 from app.services.chat_service import resolve_workspace
 from app.services.run_service import RunService
+from app.utils.workspace import workspace_key
 
 logger = logging.getLogger(__name__)
 
@@ -113,9 +115,7 @@ class ApprovalReaper:
         except ConversationBusy:
             return None
         user_key = str(due_rows[0].user_id)
-        try:
-            self._user_limiter.acquire(user_key, cid)
-        except ConcurrencyLimitExceeded:
+        if not self._user_limiter.try_acquire(user_key, cid):
             # 用户同时运行的会话已满：这轮先不续跑，下个扫描周期再试（审批保持 pending）
             self._locks.release(cid)
             return None
@@ -143,10 +143,21 @@ class ApprovalReaper:
                 await self._mark_expired(pending, now)
                 return len(pending)
 
+            prompt_version, _ = resolve_prompt(user_key)
             run_id = await self._runs.start(
-                conversation_id, user_id, conversation.model
+                conversation_id,
+                user_id,
+                conversation.model,
+                prompt_version=prompt_version,
             )
-            agent = await self._agents.get(cid, conversation.model)
+            agent = await self._agents.get(
+                cid,
+                conversation.model,
+                user_id=user_key,
+                workspace_key=workspace_key(
+                    conversation_id, getattr(conversation, "project_id", None)
+                ),
+            )
             workspace = await resolve_workspace(self._sandbox, conversation)
             results = build_timeout_results(pending)
             result = await agent.run(

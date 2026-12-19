@@ -187,3 +187,12 @@ python3 scripts/acceptance.py --scenario approval-timeout --base-url http://127.
 | 2026-12-19 | 部署（HTTPS / 备份 / 健康检查） | PASS | 自签证书 + `docker-compose.https.yml`：`https://localhost/api/health` 200、`http://` 301 到 https、443 端口映射、nginx 健康检查通过；`scripts/backup_db.sh` 导出 552K custom dump 且 `pg_restore --list` 可读；三层 healthcheck 均 healthy |
 
 > 汇总：T1–T5 5/5 通过（阶段 1 本地工作区，T1 已在沙箱内重跑通过）；阶段 2 场景（审批/隔离/沙箱/并发/预算/审批超时/体验与安全/部署）全部通过；验收累计花费约 $0.30（每日预算 $2）。
+
+## 阶段 3 / 4 新增验证方式
+
+- **评测回归**：`python3 scripts/eval_suite.py --all --approve --label baseline-v1`（复用本文件 T1–T5 的检查与产物校验；`--task T4` 单跑；`--model deepseek:deepseek-flash` 换模型对比；`--record` + `EVAL_ADMIN_EMAIL/EVAL_ADMIN_PASSWORD` 写入 `/api/evals` 供管理员在「用量」面板查看）。实测 `--task T4`：5 项检查全 PASS，score 100%，平均成本约 $0.039，`runs.prompt_version=v1`，`step_persistence_snapshots` 记录 16 个检查点快照。
+- **项目制工作区**：`POST /api/projects` → `POST /api/conversations {"project_id": ...}` → 在项目会话里上传/产出文件，项目内另一个会话可读到同一工作区（`GET /api/projects/{id}/files`、`GET /api/projects/{id}/conversations`）；`DELETE /api/projects/{id}` 后会话保留、`project_id` 置空。
+- **记忆**：对话中让 Agent「记住：以后回答先给结论」→ `GET /api/memory` 能看到记忆文件 → `DELETE /api/memory?path=...` 删除后不再生效（新会话首轮不再注入）。
+- **模板**：新会话空状态显示 5 个模板卡片，点击预填提示词并提示需要上传的文件。
+- **反馈**：助手消息下点赞/踩 → `GET /api/feedback?rating=-1`（管理员）能看到踩的案例与评论。
+- **用量**：侧栏「用量」查看个人近 7/30/90 天的运行次数、费用、tokens、平均耗时与按模型/提示词版本的 breakdown；`ADMIN_EMAILS` 或 `role=admin` 的账号额外看到平台总览、Top 用户、告警与评测记录。

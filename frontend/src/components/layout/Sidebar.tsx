@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { LogOut, PanelLeftClose, Plus, Trash2 } from 'lucide-react'
+import { Brain, BarChart3, FolderKanban, LogOut, PanelLeftClose, Plus, Trash2 } from 'lucide-react'
 import type { Conversation, User } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { APP_NAME } from '@/lib/brand'
@@ -7,6 +7,7 @@ import { dayGroup } from '@/lib/format'
 import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
 import { Logo } from '@/components/ui/Logo'
+import type { PanelKind } from './AccountPanels'
 
 const GROUPS = ['今天', '昨天', '更早'] as const
 
@@ -21,6 +22,7 @@ export function Sidebar({
   onDelete,
   onCollapse,
   onLogout,
+  onOpenPanel,
 }: {
   conversations: Conversation[]
   activeId: string | null
@@ -32,6 +34,7 @@ export function Sidebar({
   onDelete: (conversation: Conversation) => void
   onCollapse: () => void
   onLogout: () => void
+  onOpenPanel?: (kind: PanelKind) => void
 }) {
   const grouped = useMemo(() => {
     const map: Record<string, Conversation[]> = { 今天: [], 昨天: [], 更早: [] }
@@ -107,6 +110,28 @@ export function Sidebar({
             ),
         )}
       </nav>
+
+      {onOpenPanel && (
+        <div className="grid grid-cols-3 gap-1 border-t border-border px-2 py-2">
+          {(
+            [
+              ['projects', '项目', FolderKanban],
+              ['memory', '记忆', Brain],
+              ['usage', '用量', BarChart3],
+            ] as const
+          ).map(([kind, label, Icon]) => (
+            <button
+              key={kind}
+              type="button"
+              onClick={() => onOpenPanel(kind)}
+              className="flex flex-col items-center gap-1 rounded-lg py-1.5 text-[11.5px] text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-text"
+            >
+              <Icon size={15} />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="border-t border-border px-3 py-3">
         <div className="flex items-center gap-2">

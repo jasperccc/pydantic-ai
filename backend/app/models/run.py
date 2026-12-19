@@ -33,6 +33,9 @@ class Run(Base):
         Text, nullable=False, default="running", server_default="running"
     )
     model: Mapped[str] = mapped_column(Text, nullable=False)
+    prompt_version: Mapped[str] = mapped_column(
+        Text, nullable=False, default="v1", server_default="v1"
+    )
     steps: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )

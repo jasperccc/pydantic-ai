@@ -4,19 +4,29 @@ import logging
 import uuid
 from typing import Any
 
+from pydantic_ai.conversation import Conversation as StoredConversation
+from pydantic_ai.usage import RunUsage
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.registry import AgentRegistry
 from app.core.config import settings
-from app.core.exceptions import ConversationNotFound, UnsupportedModel
+from app.core.exceptions import (
+    CheckpointNotFound,
+    ConversationNotFound,
+    ProjectNotFound,
+    UnsupportedModel,
+)
 from app.harness.store import HarnessConversationHistory
 from app.locks import ConversationLocks
 from app.models import Conversation
 from app.repositories.audit_repository import AuditRepository
 from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.project_repository import ProjectRepository
 from app.repositories.run_repository import RunRepository, UsageTotals
 from app.sandbox.docker import DockerSandbox
 from app.sandbox.refs import parse_ref
+from app.services.checkpoints import load_checkpoint
+from app.services.run_hub import RunHub
 from app.storage.local import LocalStorage
 from app.utils.title import DEFAULT_TITLE
 
@@ -37,6 +47,9 @@ class ConversationService:
         agents: AgentRegistry,
         locks: ConversationLocks,
         sandbox: DockerSandbox,
+        hub: RunHub | None = None,
+        step_store: Any | None = None,
+        projects: ProjectRepository | None = None,
     ) -> None:
         self._db = db
         self._conversations = conversations
@@ -46,10 +59,26 @@ class ConversationService:
         self._agents = agents
         self._locks = locks
         self._sandbox = sandbox
+        self._hub = hub
+        self._step_store = step_store
+        self._projects = projects
 
-    async def create(self, user_id: uuid.UUID) -> Conversation:
+    async def create(
+        self, user_id: uuid.UUID, project_id: uuid.UUID | None = None
+    ) -> Conversation:
         conversation_id = uuid.uuid4()
-        self._storage.ensure_workspace(str(conversation_id))
+        if project_id is not None:
+            project = (
+                await self._projects.get_for_user(project_id, user_id)
+                if self._projects is not None
+                else None
+            )
+            if project is None:
+                raise ProjectNotFound()
+            # 加入项目的会话共享项目工作区目录（由 ProjectService 创建时已建好）
+            self._storage.ensure_workspace(str(project_id))
+        else:
+            self._storage.ensure_workspace(str(conversation_id))
         conversation = self._conversations.create(
             id=conversation_id,
             user_id=user_id,
@@ -57,6 +86,7 @@ class ConversationService:
             model=settings.default_model,
             # 容器在第一次对话时才创建，run 结束后把容器 ref 回写到这一列
             workspace_ref=None,
+            project_id=project_id,
         )
         await self._db.commit()
         await self._db.refresh(conversation)
@@ -98,6 +128,94 @@ class ConversationService:
         await self.get(conversation_id, user_id)
         return await self._history.load_messages(str(conversation_id), str(user_id))
 
+    async def list_runs(
+        self, conversation_id: uuid.UUID, user_id: uuid.UUID, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        """会话的运行历史（含每次运行的检查点列表），给前端“运行历史”面板与重试用。"""
+        await self.get(conversation_id, user_id)
+        rows = await self._runs.list_by_conversation(conversation_id, limit)
+        result: list[dict[str, Any]] = []
+        for run in rows:
+            checkpoints: list[dict[str, Any]] = []
+            if self._step_store is not None:
+                try:
+                    snapshots = await self._step_store.list_snapshots(
+                        run_id=str(run.id), include_interrupted=True
+                    )
+                    checkpoints = [
+                        {
+                            "step_index": snap.step_index,
+                            "timestamp": snap.timestamp,
+                            "state": getattr(snap.state, "value", str(snap.state)),
+                            "message_count": len(snap.messages),
+                        }
+                        for snap in snapshots
+                    ]
+                except Exception:
+                    logger.debug("list snapshots failed for %s", run.id, exc_info=True)
+            result.append(
+                {
+                    "id": run.id,
+                    "status": run.status,
+                    "model": run.model,
+                    "prompt_version": getattr(run, "prompt_version", "v1"),
+                    "steps": run.steps,
+                    "input_tokens": run.input_tokens,
+                    "output_tokens": run.output_tokens,
+                    "cost_usd": float(run.cost_usd or 0),
+                    "duration_ms": run.duration_ms,
+                    "error_code": run.error_code,
+                    "error_message": run.error_message,
+                    "created_at": run.created_at,
+                    "finished_at": run.finished_at,
+                    "checkpoints": checkpoints,
+                }
+            )
+        return result
+
+    async def fork_from_checkpoint(
+        self, conversation_id: uuid.UUID, user_id: uuid.UUID, run_id: uuid.UUID
+    ) -> Conversation:
+        """从某个 run 的检查点分叉出一个新会话：复制历史消息作为起点，工作区文件不复制。"""
+        source = await self.get(conversation_id, user_id)
+        run = await self._runs.get(run_id)
+        if run is None or run.conversation_id != conversation_id:
+            raise CheckpointNotFound()
+        history = await load_checkpoint(self._step_store, str(run_id))
+
+        new_id = uuid.uuid4()
+        cid = str(new_id)
+        self._storage.ensure_workspace(cid)
+        conversation = self._conversations.create(
+            id=new_id,
+            user_id=user_id,
+            title=f"{source.title} · 分叉",
+            model=source.model,
+            workspace_ref=None,
+        )
+        try:
+            store = self._history.raw_store
+            seeded = StoredConversation(
+                messages=history, usage=RunUsage(), conversation_id=cid
+            )
+            await store.save(seeded, scope=str(user_id))
+            AuditRepository(self._db).record(
+                user_id=user_id,
+                conversation_id=new_id,
+                action="conversation.fork",
+                detail={
+                    "from_conversation": str(conversation_id),
+                    "from_run": str(run_id),
+                },
+            )
+            await self._db.commit()
+        except Exception:
+            await self._db.rollback()
+            self._storage.delete_workspace(cid)
+            raise
+        await self._db.refresh(conversation)
+        return conversation
+
     async def delete(self, conversation_id: uuid.UUID, user_id: uuid.UUID) -> None:
         conversation = await self.get(conversation_id, user_id)
         cid = str(conversation_id)
@@ -110,6 +228,8 @@ class ConversationService:
                 conversation_id,
                 exc_info=True,
             )
+        if self._hub is not None:
+            self._hub.discard_conversation(cid)
         self._agents.drop(cid)
         self._locks.drop(cid)
         AuditRepository(self._db).record(
@@ -120,11 +240,13 @@ class ConversationService:
         )
         await self._conversations.delete(conversation)
         await self._db.commit()
-        if workspace_ref is not None:
+        shared = conversation.project_id is not None
+        if workspace_ref is not None and not shared:
             try:
                 await self._sandbox.destroy(workspace_ref)
             except Exception:
                 logger.warning(
                     "sandbox destroy failed for %s", conversation_id, exc_info=True
                 )
-        self._storage.delete_workspace(cid)
+        if not shared:
+            self._storage.delete_workspace(cid)

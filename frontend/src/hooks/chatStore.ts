@@ -6,7 +6,7 @@ import {
   type UIMessage,
 } from 'ai'
 import { chatFetch } from '@/api/client'
-import { chatUrl } from '@/api/conversations'
+import { chatUrl, streamUrl } from '@/api/conversations'
 import { queryKeys } from '@/queries/keys'
 
 /**
@@ -30,13 +30,21 @@ export function getOrCreateChat(
   const chat = new Chat<UIMessage>({
     id: conversationId,
     messages: initialMessages,
-    transport: new DefaultChatTransport({ api: chatUrl(conversationId), fetch: chatFetch }),
+    transport: new DefaultChatTransport({
+      api: chatUrl(conversationId),
+      fetch: chatFetch,
+      // 重连到后台仍在跑的 run：GET /api/conversations/{id}/stream 会从头重放事件并继续跟随
+      prepareReconnectToStreamRequest: ({ id }) => ({ api: streamUrl(id) }),
+    }),
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     onFinish: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.conversations })
       void queryClient.invalidateQueries({ queryKey: queryKeys.conversation(conversationId) })
       void queryClient.invalidateQueries({ queryKey: queryKeys.files(conversationId) })
       void queryClient.invalidateQueries({ queryKey: queryKeys.approvals(conversationId) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runState(conversationId) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runs(conversationId) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notifications })
     },
   })
   chats.set(conversationId, chat)

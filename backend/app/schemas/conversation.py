@@ -8,12 +8,17 @@ class ConversationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    project_id: uuid.UUID | None = None
     title: str
     model: str
     status: str
     created_at: datetime
     updated_at: datetime
     last_run_at: datetime | None = None
+
+
+class ConversationCreate(BaseModel):
+    project_id: uuid.UUID | None = None
 
 
 class ConversationUpdate(BaseModel):

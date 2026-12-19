@@ -26,6 +26,7 @@ from app.utils.files import ensure_allowed, ensure_content_matches, guess_mime
 from app.utils.naming import next_unique_name, sanitize_filename
 from app.utils.scan import scan_text_upload
 from app.utils.signing import sign_download, verify_download
+from app.utils.workspace import workspace_key
 
 logger = logging.getLogger(__name__)
 
@@ -62,9 +63,10 @@ async def reconcile_outputs(
     storage: LocalStorage,
     conversation_id: uuid.UUID,
     run_id: uuid.UUID | None = None,
+    workspace_key: str | None = None,
 ) -> list[FileRecord]:
     """把 outputs/ 里的文件与 files 表对账：新增、更新、删除失效记录。不 commit，由调用方统一提交。"""
-    stored = storage.list_outputs(str(conversation_id))
+    stored = storage.list_outputs(workspace_key or str(conversation_id))
     existing = await files.list_by_conversation(conversation_id, kind="output")
     by_path = {row.path: row for row in existing}
 
@@ -132,7 +134,7 @@ class FileService:
         filename: str,
         read: Callable[[int], Awaitable[bytes]],
     ) -> FileRecord:
-        await self._get_owned_conversation(conversation_id, user_id)
+        conversation = await self._get_owned_conversation(conversation_id, user_id)
         original = sanitize_filename(filename or "file")
         ensure_allowed(original)
         data = await _read_limited(read, settings.max_upload_mb)
@@ -143,7 +145,7 @@ class FileService:
                 f"文件 {original} 包含疑似提示注入或隐藏内容（{threat}），请清理后再上传"
             )
 
-        cid = str(conversation_id)
+        cid = workspace_key(str(conversation_id), conversation.project_id)
         existing = await self._files.list_by_conversation(conversation_id, kind="input")
         if len(existing) >= settings.max_files_per_conversation:
             raise UploadQuotaExceeded(
@@ -195,16 +197,19 @@ class FileService:
         )
         if conversation is None:
             raise FileNotFound()
-        data = self._storage.read(str(row.conversation_id), row.path)
+        data = self._storage.read(
+            workspace_key(str(row.conversation_id), conversation.project_id), row.path
+        )
         return row, data
 
     async def build_outputs_zip(
         self, conversation_id: uuid.UUID, user_id: uuid.UUID
     ) -> bytes:
-        await self._get_owned_conversation(conversation_id, user_id)
+        conversation = await self._get_owned_conversation(conversation_id, user_id)
         rows = await self._files.list_by_conversation(conversation_id, kind="output")
         return self._storage.build_zip(
-            str(conversation_id), [(row.path, row.filename) for row in rows]
+            workspace_key(str(conversation_id), conversation.project_id),
+            [(row.path, row.filename) for row in rows],
         )
 
     async def create_download_url(

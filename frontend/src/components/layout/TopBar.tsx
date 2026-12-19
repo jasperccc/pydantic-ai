@@ -1,24 +1,30 @@
-import { Moon, PanelLeft, PanelRight, Sun } from 'lucide-react'
-import type { Conversation } from '@/api/types'
+import { Loader2, Moon, PanelLeft, PanelRight, Sun } from 'lucide-react'
+import type { Conversation, RunState } from '@/api/types'
 import { formatCost, formatTokens } from '@/lib/format'
 import { IconButton } from '@/components/ui/IconButton'
+import { NotificationBell } from './NotificationBell'
+import { RunHistoryPanel } from './RunHistoryPanel'
 
 export function TopBar({
   conversation,
   theme,
+  runState,
   onToggleTheme,
   sidebarOpen,
   workspaceOpen,
   onOpenSidebar,
   onToggleWorkspace,
+  onOpenConversation,
 }: {
   conversation: Conversation
   theme: 'light' | 'dark'
+  runState?: RunState
   onToggleTheme: () => void
   sidebarOpen: boolean
   workspaceOpen: boolean
   onOpenSidebar: () => void
   onToggleWorkspace: () => void
+  onOpenConversation: (conversationId: string) => void
 }) {
   const usage = conversation.usage
   const tokens = (usage?.input_tokens ?? 0) + (usage?.output_tokens ?? 0)
@@ -30,7 +36,19 @@ export function TopBar({
           <PanelLeft size={16} />
         </IconButton>
       )}
-      <h1 className="min-w-0 flex-1 truncate text-[14px] font-medium tracking-[-0.01em]">{conversation.title}</h1>
+      <h1 className="min-w-0 flex-1 truncate text-[14px] font-medium tracking-[-0.01em]">
+        {conversation.title}
+      </h1>
+      {runState?.active && (
+        <span className="hidden items-center gap-1.5 rounded-full bg-surface-2 px-2.5 py-1 text-[12px] text-text-2 sm:inline-flex">
+          <Loader2 size={12} className="animate-spin" />
+          {runState.status === 'queued'
+            ? runState.queue_position && runState.queue_position > 0
+              ? `排队中 · 第 ${runState.queue_position} 位`
+              : '排队中'
+            : '运行中'}
+        </span>
+      )}
       {usage && usage.runs > 0 && (
         <span className="hidden items-center gap-1.5 text-[12px] tabular-nums text-text-3 md:inline-flex">
           <span>{formatTokens(tokens)} tokens</span>
@@ -38,6 +56,12 @@ export function TopBar({
           <span>{formatCost(usage.cost_usd)}</span>
         </span>
       )}
+      <RunHistoryPanel
+        conversationId={conversation.id}
+        runState={runState}
+        onOpenConversation={onOpenConversation}
+      />
+      <NotificationBell onOpenConversation={onOpenConversation} />
       <IconButton
         label={theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'}
         onClick={onToggleTheme}

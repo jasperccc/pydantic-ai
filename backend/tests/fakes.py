@@ -84,12 +84,13 @@ class FakeConversationRepo:
     def __init__(self):
         self.items = {}
 
-    def create(self, *, id, user_id, title, model, workspace_ref):
+    def create(self, *, id, user_id, title, model, workspace_ref, project_id=None):
         conversation = SimpleNamespace(
             id=id,
             user_id=user_id,
             title=title,
             model=model,
+            project_id=project_id,
             workspace_ref=workspace_ref,
             status="active",
             last_run_at=None,
@@ -115,6 +116,23 @@ class FakeConversationRepo:
     async def list_for_user(self, user_id, limit=100):
         return [c for c in self.items.values() if c.user_id == user_id][:limit]
 
+    async def list_by_project(self, project_id):
+        return [
+            c
+            for c in self.items.values()
+            if c.project_id == project_id and c.status == "active"
+        ]
+
+    async def find_project_workspace_ref(self, project_id):
+        for c in self.items.values():
+            if (
+                c.project_id == project_id
+                and c.status == "active"
+                and c.workspace_ref is not None
+            ):
+                return c.workspace_ref
+        return None
+
     async def list_with_workspace_ref(self):
         return [
             c
@@ -130,12 +148,13 @@ class FakeRunRepo:
     def __init__(self):
         self.items = {}
 
-    def create(self, *, id, conversation_id, user_id, model):
+    def create(self, *, id, conversation_id, user_id, model, prompt_version="v1"):
         run = SimpleNamespace(
             id=id,
             conversation_id=conversation_id,
             user_id=user_id,
             model=model,
+            prompt_version=prompt_version,
             status="running",
             steps=0,
             input_tokens=0,
@@ -211,6 +230,13 @@ class FakeFileRepo:
             rows = [r for r in rows if r.kind == kind]
         return sorted(rows, key=lambda r: (r.kind, r.path))
 
+    async def list_by_project(self, project_id):
+        return [
+            r
+            for r in self.items.values()
+            if getattr(r, "project_id", None) == project_id
+        ]
+
     async def delete(self, record):
         self.items.pop(record.id, None)
 
@@ -244,7 +270,7 @@ class FakeAgents:
         self.requested = []
         self.remembered = []
 
-    async def get(self, conversation_id, model=None):
+    async def get(self, conversation_id, model=None, **kwargs):
         self.requested.append((conversation_id, model))
         if self.fail:
             raise RuntimeError("agent build failed")

@@ -166,3 +166,19 @@
   - 修复 `ApprovalReaper` 超时续跑时审计缺失：`RunService.complete` 会把仍为 pending 的旧审批标成 superseded，导致随后的 `_mark_expired` 找不到 pending 行、写不到 `approval.expired`；改为先把超时审批标 expired 并写审计，再落库本轮结果（新增回归单测）。
   - 后端镜像构建改为 `uv export --frozen` 导出锁文件精确版本 + 哈希后从 `UV_INDEX_URL`（默认清华镜像）安装，避免国内直连 files.pythonhosted.org 长时间卡住；版本仍由 `uv.lock` 锁定。
   - 验收脚本新增 `--scenario features`（多模型/重新生成/签名下载/上传扫描/审计）、`--scenario concurrency`（每用户并发上限）、`--scenario budget`（预算耗尽后 429）、`--scenario approval-timeout`（审批超时自动拒绝并续跑）；全部通过，记录见 acceptance-tasks.md。
+- 2026-12-19 阶段 3 长任务与可靠性：
+  - 运行与请求解耦：`ChatService.launch` 起后台 `asyncio.Task` 跑 Agent 流，SSE 只是 `RunHub.subscribe(run_id)` 的订阅者；客户端断开只退订不中断 run。`POST /conversations/{id}/stream` 重放已缓存分片并续订，`GET /run` 返回 `active/status/queue_position/pending_user_text/pending_question/error`，`POST /cancel` 通过 `CancellationToken` 真正取消并保存部分消息。
+  - 断线重连：前端 `DefaultChatTransport.prepareReconnectToStreamRequest` 指向 `/stream`，刷新后用 `run_state.pending_user_text` 补回未落库的用户消息再 `resumeStream()`；run 结束后重新拉取文件/会话/通知/运行历史。
+  - 检查点：`StepPersistence(PostgresStepStore(pool, table="step_persistence"), capture_frontier=True)` 作为 capability；`POST /conversations/{id}/resume` 从检查点继续（`load_checkpoint` 优先未决工具效果，否则 `include_interrupted=True`），`GET /conversations/{id}/runs` 返回运行历史与检查点，`POST /conversations/{id}/runs/{run_id}/fork` 分叉新会话。
+  - 失败处理：模型重试 `MODEL_RETRIES=2` + `FALLBACK_MODEL`（`FallbackModel`）；沙箱不可用识别为 `sandbox_unavailable` 并清空 `workspace_ref`，前端"在新沙箱重试"；启动时把遗留 running 标 `server_restarted`。
+  - 并发与通知：`UserRunLimiter` 增加 FIFO 排队与 `queue_position`（`MAX_QUEUE_PER_USER=5`）；`notifications` 表（迁移 0005）在 run 完成/失败时写入，前端铃铛轮询 + 全部已读。
+  - AskUser：`AskUser(answerer=broker.ask)` 注册 `ask_user_question` 工具，`AskUserBroker` 进程内按会话挂起等待，`POST /conversations/{id}/answer` 提交或跳过，前端 `AskUserCard` 渲染选择题卡片。
+- 2026-12-19 阶段 4 质量与规模化：
+  - 项目制工作区：`projects` 表 + `conversations.project_id`（迁移 0006，FK SET NULL）；同项目会话以 `project_id` 作为工作区/沙箱 key（`workspace_key()`），共享 `inputs/` 与 `outputs/` 与同一个沙箱容器（`find_project_workspace_ref`）；删除项目时会话脱离项目并保留，项目目录删除。
+  - 记忆：`Memory(store=PostgresMemoryStore(pool, table="agent_memory"), namespace=user_id, heading="用户记忆", max_tokens=1500)`，提供读写/搜索/删除工具并在首轮注入快照；`GET /api/memory` 查看、`DELETE /api/memory?path=` 逐条删除（校验用户前缀）。
+  - 模板：`GET /api/templates` 返回 5 个内置模板（数据分析报告、调研报告、表格清洗、写个小工具、文件整理），前端空状态卡片一键预填提示词并提示需要上传的文件。
+  - 提示词版本与灰度：`app/agents/prompts.py` 的 `PROMPT_VERSIONS` + `resolve_prompt(user_id)` 按 `sha256(user:version)%100 < PROMPT_CANARY_PERCENT` 灰度；每次 run 把实际版本写入 `runs.prompt_version`。
+  - 评测回归：`scripts/eval_suite.py` 复用 `scripts/acceptance.py` 的 T1–T5 与检查函数，跑分后汇总 `score/avg_cost_usd/avg_duration_ms`；`POST/GET /api/evals`（管理员）落库与查看；Pydantic Evals 依赖未能安装，当前用自研 runner 固化用例，后续可平滑替换。
+  - 反馈与运营：`message_feedback` 表 + `POST /api/conversations/{id}/messages/{message_id}/feedback`（赞/踩 upsert），前端助手消息下赞/踩按钮；`GET /api/feedback?rating=`（管理员）查看踩的案例。
+  - 用量看板：`UsageRepository` 聚合 run 数/成功率/tokens/费用/平均耗时；`GET /api/usage/me?days=`（个人 totals/breakdown/daily/每日预算）、`GET /api/admin/overview?days=`（平台总览 + Top 用户 + 告警：成功率低于 70%、今日费用达每日预算上限）；管理员由 `ADMIN_EMAILS` 或 `users.role='admin'` 判定（`require_admin` 403）。
+  - 未做：MCP 接入、团队/组织与共享、套餐/计费（超出阶段 4 范围，留待后续）。

@@ -30,8 +30,18 @@ class Settings(BaseSettings):
     max_upload_mb: int = 20
     max_files_per_conversation: int = 10
     max_total_upload_mb: int = 200
-    # 每用户同时运行的会话上限（进程内计数；超出返回 429 concurrency_limit）
+    # 每用户同时运行的会话上限（进程内计数）；超出后进入 FIFO 队列，队列也满返回 429 concurrency_limit
     max_concurrent_runs_per_user: int = 3
+    max_queue_per_user: int = 5
+    # 模型调用失败（超时/限流）重试次数与回退模型（provider:model，留空不启用）
+    model_retries: int = 2
+    fallback_model: str = "deepseek:deepseek-flash"
+    # 提示词版本管理与灰度：PROMPT_VERSION 是默认版本，PROMPT_CANARY_VERSION 按用户哈希灰度 PROMPT_CANARY_PERCENT%
+    prompt_version: str = "v1"
+    prompt_canary_version: str = ""
+    prompt_canary_percent: int = 0
+    # 管理员邮箱（逗号分隔）：这些邮箱登录后自动拥有管理员权限，可看平台总览
+    admin_emails: str = ""
 
     log_level: str = "INFO"
 
@@ -63,6 +73,10 @@ class Settings(BaseSettings):
     def database_dsn(self) -> str:
         """asyncpg 原生 DSN（给 Harness 的 Postgres 存储用）。"""
         return self.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+    @property
+    def admin_email_set(self) -> set[str]:
+        return {e.strip().lower() for e in self.admin_emails.split(",") if e.strip()}
 
     @property
     def model_options(self) -> list[str]:

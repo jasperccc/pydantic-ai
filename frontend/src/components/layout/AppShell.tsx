@@ -15,6 +15,7 @@ import {
   useUpdateConversationModel,
 } from '@/queries/useConversations'
 import { useFiles, useUploadFile } from '@/queries/useFiles'
+import { useRunState } from '@/queries/useRunState'
 import { ChatView } from '@/components/chat/ChatView'
 import { WorkspacePanel } from '@/components/workspace/WorkspacePanel'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
@@ -22,6 +23,7 @@ import { ErrorState } from '@/components/ui/ErrorState'
 import { Spinner } from '@/components/ui/Spinner'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
+import { AccountPanel, type PanelKind } from './AccountPanels'
 
 export function AppShell({
   user,
@@ -37,6 +39,7 @@ export function AppShell({
   const [workspaceOpen, setWorkspaceOpen] = useState(false)
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null)
+  const [panel, setPanel] = useState<PanelKind | null>(null)
   const [pendingModel, setPendingModel] = useState<{ conversationId: string; model: string } | null>(
     null,
   )
@@ -49,6 +52,7 @@ export function AppShell({
   const detailQuery = useConversation(activeId)
   const messagesQuery = useConversationMessages(activeId)
   const filesQuery = useFiles(activeId)
+  const runStateQuery = useRunState(activeId ?? '')
 
   const { mutate: createConversation, isPending: creating } = useCreateConversation()
   const { mutate: deleteConversation } = useDeleteConversation()
@@ -149,6 +153,7 @@ export function AppShell({
           onNew={handleNew}
           onDelete={setPendingDelete}
           onCollapse={() => setSidebarOpen(false)}
+          onOpenPanel={setPanel}
           onLogout={() =>
             logout(undefined, {
               onSuccess: () => toast.success('已退出登录'),
@@ -165,9 +170,11 @@ export function AppShell({
             theme={theme}
             onToggleTheme={onToggleTheme}
             sidebarOpen={sidebarOpen}
+            runState={runStateQuery.data}
             workspaceOpen={workspaceOpen}
             onOpenSidebar={() => setSidebarOpen(true)}
             onToggleWorkspace={() => setWorkspaceOpen((v) => !v)}
+            onOpenConversation={setActiveId}
           />
         ) : (
           <div className="h-12 shrink-0 border-b border-border" />
@@ -184,6 +191,7 @@ export function AppShell({
                 models={configQuery.data?.models ?? [detail.model]}
                 model={currentModel ?? detail.model}
                 modelUpdating={updatingModel}
+                runState={runStateQuery.data}
                 onChangeModel={(model) => {
                   if (model === detail.model || updatingModel) return
                   setPendingModel({ conversationId: detail.id, model })
@@ -234,6 +242,18 @@ export function AppShell({
           )}
         </div>
       </div>
+
+      {panel && (
+        <AccountPanel
+          kind={panel}
+          user={user}
+          onClose={() => setPanel(null)}
+          onOpenConversation={(id) => {
+            setActiveId(id)
+            void conversationsQuery.refetch()
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={pendingDelete !== null}

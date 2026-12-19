@@ -765,3 +765,24 @@ postgres 健康检查通过 → `sandbox` 服务构建完镜像并退出 → bac
 4. `api/conversations.py`、`api/chat.py`（接 `VercelAIAdapter`，先跑通流式文字）。
 5. `api/files.py`（上传到 `inputs/`；列出/下载 `outputs/`，含 zip 打包）+ `run_service.py` 落库。
 6. `docker-compose.yml` + nginx 配置 + 前端镜像（postgres + backend + nginx）。
+
+## 16. 长任务与可靠性（阶段 3）
+
+- **后台运行与事件重放**：`ChatService.launch()` 创建 `RunHub` 中的 `ActiveRun`（含 `user_text`、`cancel_event`、`CancellationToken`、已发布分片）并 `asyncio.create_task` 执行 `_run_task`；`/api/conversations/{id}/chat` 只返回 `hub.subscribe(run_id)` 的 SSE。`GET /api/conversations/{id}/stream` 重放分片后继续订阅；`GET /run` 返回 `RunStateOut`（含 `queue_position/pending_user_text/pending_question/error_code`）；`POST /cancel` 触发取消并保留部分消息。
+- **检查点**：`PostgresStepStore(pool, table="step_persistence")` 首次使用自动建表（`step_persistence_*`）；`StepPersistence(store=..., capture_frontier=True)` 作为 capability 挂在 `build_agent`；`run_id` 使用 `runs.id` 对齐。`services/checkpoints.py::load_checkpoint` 先查未决工具效果，再 `include_interrupted=True`；`POST /conversations/{id}/resume` 以 `message_history` 续跑（此时 `conversation_store=None`，完成后 `_save_resumed_messages` 回写会话存储）；`GET /conversations/{id}/runs` 返回运行历史与检查点；`POST /conversations/{id}/runs/{run_id}/fork` 分叉新会话。
+- **失败重试与沙箱故障**：`build_model` 在 `FALLBACK_MODEL` 非空且不同时返回 `FallbackModel`，`Agent(retries=MODEL_RETRIES)`；`is_sandbox_error(exc)` 沿异常链识别 `WorkspaceUnavailableError` → `runs.fail(..., "sandbox_unavailable")` + `clear_workspace_ref`，前端"在新沙箱重试"；服务启动 `fail_orphan_runs` 把遗留 running 标 `server_restarted`。
+- **排队与通知**：`UserRunLimiter.enqueue` 返回排队位次（`MAX_CONCURRENT_RUNS_PER_USER=3`、`MAX_QUEUE_PER_USER=5`），`wait_turn` 等名额或取消；`notifications` 表（迁移 0005）在 run 完成/失败写通知，`GET /api/notifications`、`POST .../{id}/read`、`POST .../read-all`。
+- **AskUser**：`AskUser(answerer=broker.ask)` 注册 `ask_user_question`；`AskUserBroker` 进程内按会话挂起 `Future`，`run_state.pending_question` 带出题目，`POST /api/conversations/{id}/answer` 提交（`check_response` 校验）或跳过；`_run_task` finally 与取消时 `broker.cancel(cid)`。
+- **测试**：`tests/test_run_hub.py`、`tests/test_checkpoints.py` 及既有 service 测试适配；端到端 `scripts/acceptance.py` 的 T1–T5（经后台 run 路径）与 `scripts/eval_suite.py --task T4` 已验证。
+
+## 17. 质量与规模化（阶段 4）
+
+- **项目制工作区**：`projects` 表（id/user_id/name/description/时间）与 `conversations.project_id`（FK SET NULL，迁移 0006）；`utils/workspace.py::workspace_key(conversation_id, project_id)` 决定工作区目录与沙箱挂载键，`ProjectService` 负责项目 CRUD、共享目录创建/删除；`ConversationService.create(user_id, project_id)` 校验归属；`FileService` 上传/读取/打包与 `reconcile_outputs` 均按工作区键落盘；同项目会话复用容器（`ConversationRepository.find_project_workspace_ref`）。
+- **任务模板**：`services/templates.py` 5 个模板（数据分析报告、调研报告、表格清洗、写个小工具、文件整理），`GET /api/templates` 返回。
+- **记忆**：`PostgresMemoryStore(pool, table="agent_memory")` + `Memory(namespace=user_id, heading="用户记忆", max_tokens=1500)`；`MemoryService` 提供列表/删除（校验 `user_id/` 前缀，`DELETE /api/memory?path=`）。
+- **提示词版本与灰度**：`agents/prompts.py::PROMPT_VERSIONS`、`resolve_prompt(user_id)`；`runs.prompt_version` 记录实际版本；`PROMPT_VERSION`、`PROMPT_CANARY_VERSION`、`PROMPT_CANARY_PERCENT`。
+- **评测**：`eval_runs` 表 + `POST/GET /api/evals`（管理员）；`scripts/eval_suite.py` 复用 `scripts/acceptance.py` 的 T1–T5 检查，支持 `--model/--label/--record`（`EVAL_ADMIN_EMAIL/EVAL_ADMIN_PASSWORD`），输出得分/平均成本/平均耗时并按版本对比。
+- **反馈**：`message_feedback` 表 + `FeedbackService`（赞/踩 upsert）+ `POST /api/conversations/{id}/messages/{message_id}/feedback`、`GET /api/feedback?rating=`（管理员）。
+- **用量看板**：`UsageRepository` 聚合（`FILTER (WHERE ...)` 统计成功数、`case` 计算成功 run 平均成本）；`UsageService.me/overview`，`GET /api/usage/me?days=`、`GET /api/admin/overview?days=`（含 `alerts`）；`require_admin`（`ADMIN_EMAILS` 或 `users.role='admin'`），`/api/auth/me` 返回 `is_admin`。
+- **未做**：MCP 接入、团队/组织、套餐/计费与内容安全外部审核；后续可按 `docs/roadmap.md` 阶段 4 扩展。
+- **测试**：`tests/test_phase4.py`（项目、模板、提示词灰度、记忆、反馈、评测、用量与 SQL 编译）；接口冒烟与管理员总览已在运行环境验证；`scripts/eval_suite.py --task T4` 跑通并落库检查点 16 个快照。

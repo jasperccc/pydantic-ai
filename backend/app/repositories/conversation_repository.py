@@ -18,6 +18,7 @@ class ConversationRepository:
         title: str,
         model: str,
         workspace_ref: str | None,
+        project_id: uuid.UUID | None = None,
     ) -> Conversation:
         conversation = Conversation(
             id=id,
@@ -25,6 +26,7 @@ class ConversationRepository:
             title=title,
             model=model,
             workspace_ref=workspace_ref,
+            project_id=project_id,
         )
         self._session.add(conversation)
         return conversation
@@ -52,6 +54,26 @@ class ConversationRepository:
             .limit(limit)
         )
         return list((await self._session.execute(stmt)).scalars().all())
+
+    async def list_by_project(self, project_id: uuid.UUID) -> list[Conversation]:
+        stmt = select(Conversation).where(
+            Conversation.project_id == project_id, Conversation.status == "active"
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def find_project_workspace_ref(self, project_id: uuid.UUID) -> str | None:
+        """项目内任一还活着的会话记下的沙箱 ref（同项目会话共享容器）。"""
+        stmt = (
+            select(Conversation.workspace_ref)
+            .where(
+                Conversation.project_id == project_id,
+                Conversation.status == "active",
+                Conversation.workspace_ref.is_not(None),
+            )
+            .order_by(Conversation.updated_at.desc())
+            .limit(1)
+        )
+        return (await self._session.execute(stmt)).scalars().first()
 
     async def list_with_workspace_ref(self) -> list[Conversation]:
         """所有带 workspace_ref 的活跃会话（回收沙箱时用，不按用户过滤）。"""

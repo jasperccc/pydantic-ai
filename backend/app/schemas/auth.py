@@ -23,3 +23,4 @@ class UserOut(BaseModel):
     display_name: str
     role: str
     created_at: datetime
+    is_admin: bool = False

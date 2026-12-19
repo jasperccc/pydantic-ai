@@ -23,6 +23,10 @@ class ErrorCode(StrEnum):
     INVALID_PATH = "invalid_path"
     RUN_START_FAILED = "run_start_failed"
     BUDGET_EXHAUSTED = "budget_exhausted"
+    CHECKPOINT_NOT_FOUND = "checkpoint_not_found"
+    QUESTION_NOT_FOUND = "question_not_found"
+    FORBIDDEN = "forbidden"
+    PROJECT_NOT_FOUND = "project_not_found"
 
 
 class AppError(Exception):
@@ -71,10 +75,11 @@ class ConversationBusy(AppError):
 
 
 class ConcurrencyLimitExceeded(AppError):
-    def __init__(self, limit: int) -> None:
+    def __init__(self, limit: int, queue_limit: int = 0) -> None:
+        extra = f"，排队也满了（{queue_limit} 个）" if queue_limit else ""
         super().__init__(
             ErrorCode.CONCURRENCY_LIMIT,
-            f"同时运行的会话已达上限（{limit} 个），请等待其中一个完成后再试",
+            f"同时运行的会话已达上限（{limit} 个）{extra}，请等待其中一个完成后再试",
             429,
         )
 
@@ -145,3 +150,27 @@ class BudgetExhausted(AppError):
             "请明天再试或调高 DAILY_BUDGET_USD",
             429,
         )
+
+
+class CheckpointNotFound(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            ErrorCode.CHECKPOINT_NOT_FOUND,
+            "这个任务还没有可用的检查点（可能尚未完成任何一步）",
+            404,
+        )
+
+
+class QuestionNotFound(AppError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.QUESTION_NOT_FOUND, "这个问题已经失效或已回答", 409)
+
+
+class Forbidden(AppError):
+    def __init__(self, message: str = "没有权限执行这个操作") -> None:
+        super().__init__(ErrorCode.FORBIDDEN, message, 403)
+
+
+class ProjectNotFound(AppError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.PROJECT_NOT_FOUND, "项目不存在", 404)

@@ -3,7 +3,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import FileRecord
+from app.models import Conversation, FileRecord
 
 
 class FileRepository:
@@ -47,6 +47,15 @@ class FileRepository:
         if kind:
             stmt = stmt.where(FileRecord.kind == kind)
         stmt = stmt.order_by(FileRecord.kind, FileRecord.path)
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def list_by_project(self, project_id: uuid.UUID) -> list[FileRecord]:
+        stmt = (
+            select(FileRecord)
+            .join(Conversation, FileRecord.conversation_id == Conversation.id)
+            .where(Conversation.project_id == project_id)
+            .order_by(FileRecord.kind, FileRecord.path)
+        )
         return list((await self._session.execute(stmt)).scalars().all())
 
     async def delete(self, record: FileRecord) -> None:

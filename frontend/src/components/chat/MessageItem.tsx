@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import type { UIMessage } from 'ai'
-import { RotateCcw } from 'lucide-react'
+import { RotateCcw, ThumbsDown, ThumbsUp } from 'lucide-react'
 import type { PendingApproval } from '@/api/types'
-import { isToolPart, type AnyPart } from '@/lib/parts'
+import { getToolName, isToolPart, type AnyPart } from '@/lib/parts'
 import type { ApprovalDecision } from './ApprovalCard'
 import { Markdown } from './Markdown'
 import { ReasoningBlock } from './ReasoningBlock'
@@ -15,6 +16,7 @@ export function MessageItem({
   busy,
   onApproval,
   onRegenerate,
+  onFeedback,
   approvalMeta,
   approvalMetaStatus,
   onReloadConversation,
@@ -24,10 +26,12 @@ export function MessageItem({
   busy: boolean
   onApproval: (id: string, decision: ApprovalDecision) => Promise<void> | void
   onRegenerate?: () => void
+  onFeedback?: (rating: 1 | -1) => void
   approvalMeta?: Map<string, PendingApproval>
   approvalMetaStatus?: 'loading' | 'ready' | 'error'
   onReloadConversation?: () => void
 }) {
+  const [rating, setRating] = useState<1 | -1 | null>(null)
   const parts = (message.parts ?? []) as unknown as AnyPart[]
 
   if (message.role === 'user') {
@@ -50,6 +54,8 @@ export function MessageItem({
   const segments: Segment[] = []
   for (const part of parts) {
     if (isToolPart(part)) {
+      // AskUser 的选择题用独立卡片展示，时间线里不再重复显示原始工具调用
+      if (getToolName(part) === 'ask_user_question') continue
       const last = segments[segments.length - 1]
       if (last && last.kind === 'tools') last.parts.push(part)
       else segments.push({ kind: 'tools', parts: [part] })
@@ -94,16 +100,50 @@ export function MessageItem({
       {isLast && busy && segments.length === 0 && (
         <div className="w-fit animate-shimmer text-[13px]">正在思考…</div>
       )}
-      {onRegenerate && !busy && (
-        <div className="mt-1.5 flex items-center">
-          <button
-            type="button"
-            onClick={onRegenerate}
-            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-text-2"
-          >
-            <RotateCcw size={12} />
-            重新生成
-          </button>
+      {!busy && (onRegenerate || onFeedback) && (
+        <div className="mt-1.5 flex items-center gap-0.5">
+          {onRegenerate && (
+            <button
+              type="button"
+              onClick={onRegenerate}
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-text-2"
+            >
+              <RotateCcw size={12} />
+              重新生成
+            </button>
+          )}
+          {onFeedback && (
+            <>
+              <button
+                type="button"
+                aria-label="有帮助"
+                aria-pressed={rating === 1}
+                onClick={() => {
+                  setRating(1)
+                  onFeedback(1)
+                }}
+                className={`inline-flex items-center rounded-md p-1.5 transition-colors duration-150 hover:bg-surface-2 ${
+                  rating === 1 ? 'text-accent' : 'text-text-3 hover:text-text-2'
+                }`}
+              >
+                <ThumbsUp size={12} />
+              </button>
+              <button
+                type="button"
+                aria-label="没帮助"
+                aria-pressed={rating === -1}
+                onClick={() => {
+                  setRating(-1)
+                  onFeedback(-1)
+                }}
+                className={`inline-flex items-center rounded-md p-1.5 transition-colors duration-150 hover:bg-surface-2 ${
+                  rating === -1 ? 'text-danger' : 'text-text-3 hover:text-text-2'
+                }`}
+              >
+                <ThumbsDown size={12} />
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>

@@ -25,7 +25,7 @@ class FakeBudget:
 async def test_registry_rebuilds_agent_when_model_changes(monkeypatch):
     built = []
 
-    def fake_build_agent(workspace, budget, remembered, model=None):
+    def fake_build_agent(workspace, budget, remembered, model=None, **kwargs):
         built.append((workspace, model))
         return {"workspace": workspace, "model": model}
 
@@ -54,7 +54,7 @@ async def test_registry_rebuilds_agent_when_model_changes(monkeypatch):
 async def test_registry_evicts_least_recently_used(monkeypatch):
     built = []
 
-    def fake_build_agent(workspace, budget, remembered, model=None):
+    def fake_build_agent(workspace, budget, remembered, model=None, **kwargs):
         built.append(workspace)
         return {"workspace": workspace}
 

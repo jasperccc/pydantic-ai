@@ -10,6 +10,7 @@ export function MessageList({
   error,
   onRetry,
   onRegenerate,
+  onFeedback,
   onApproval,
   approvalMeta,
   approvalMetaStatus,
@@ -20,6 +21,7 @@ export function MessageList({
   error: Error | undefined
   onRetry: () => void
   onRegenerate: (messageId: string) => void
+  onFeedback?: (messageId: string, rating: 1 | -1) => void
   onApproval: (id: string, decision: ApprovalDecision) => Promise<void> | void
   approvalMeta?: Map<string, PendingApproval>
   approvalMetaStatus?: 'loading' | 'ready' | 'error'
@@ -44,6 +46,7 @@ export function MessageList({
               ? () => onRegenerate(m.id)
               : undefined
           }
+          onFeedback={onFeedback ? (rating) => onFeedback(m.id, rating) : undefined}
           approvalMeta={approvalMeta}
           approvalMetaStatus={approvalMetaStatus}
           onReloadConversation={onReloadConversation}

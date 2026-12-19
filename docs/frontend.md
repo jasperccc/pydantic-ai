@@ -175,3 +175,13 @@ frontend/src/
 - 阶段 2 体验：顶栏提供模型下拉（`/api/config` 的 `models`，`PATCH /api/conversations/{id}`，切换后下一条消息生效）与暗色主题开关（`useTheme`，localStorage 持久化）；最后一条 assistant 消息下提供“重新生成”（`regenerate({ messageId })`）。
 - 单测：`cd frontend && npm test`（vitest，覆盖 `lib/`）。
 - 尚未做：消息虚拟滚动（阶段 2）、⌘K 命令面板（阶段 2）、`impeccable detect` 进 CI（阶段 2）。
+
+## 10. 阶段 3 / 4 前端实现状态
+
+- **长任务 UI（阶段 3）**：`useRunState` 1.5s 轮询 `/api/conversations/{id}/run`；`ChatView` 用 `localBusy || serverActive` 表示运行中，停止按钮调 `POST /cancel`；`serverActive` 时显示进度条（排队位次/已输出字数/工具调用次数/「已重新连接后台任务」）；失败横幅区分 `server_restarted`/`sandbox_unavailable`，提供「重试」「在新沙箱重试」「从检查点继续」。
+- **断线重连**：`chatStore.ts` 的 `DefaultChatTransport` 配 `prepareReconnectToStreamRequest` 指向 `/api/conversations/{id}/stream`；`ChatView` 在 `runState.active` 时用 `pending_user_text` 补回未落库的用户消息并 `resumeStream()`，结束后 invalidate 文件/会话/通知/运行历史。
+- **AskUser 卡片**：`AskUserCard` 渲染 `run_state.pending_question`（单选/多选/自定义回答/跳过），提交 `POST /api/conversations/{id}/answer`；`MessageItem` 跳过 `ask_user_question` 工具在时间线里的重复展示。
+- **运行历史与通知**：顶栏 `RunHistoryPanel`（状态/模型/步数/tokens/费用/耗时/检查点数，继续与分叉按钮）、`NotificationBell`（15s 轮询未读、全部已读、点击跳转会话）。
+- **阶段 4 前端**：侧栏底部新增「项目 / 记忆 / 用量」入口（`AccountPanels.tsx` 模态面板）：项目列表/创建/删除、在项目内新建会话与查看项目会话；记忆文件查看与逐条删除；用量页（近 7/30/90 天：运行次数、费用、tokens、平均耗时、按模型/提示词版本 breakdown、每日用量；管理员额外显示平台总览、Top 用户、告警与评测记录）。
+- **模板与反馈**：`EmptyState` 拉取 `/api/templates` 渲染 5 个模板卡片，点击预填提示词并提示需上传的文件（接口失败回退 3 个内置示例）；助手消息下新增赞/踩按钮调用反馈接口（本地高亮选中态）。
+- 单测：`npm test`（15 passed），`tsc --noEmit` 与 `npm run build` 通过。

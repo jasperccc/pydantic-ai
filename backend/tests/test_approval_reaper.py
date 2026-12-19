@@ -96,7 +96,7 @@ class FakeAgents:
     def __init__(self):
         self.agent = FakeAgent()
 
-    async def get(self, conversation_id, model=None):
+    async def get(self, conversation_id, model=None, **kwargs):
         return self.agent
 
 
@@ -106,7 +106,7 @@ class FakeRuns:
         self.completed = []
         self.failed = []
 
-    async def start(self, conversation_id, user_id, model):
+    async def start(self, conversation_id, user_id, model, prompt_version="v1"):
         run_id = uuid.uuid4()
         self.started.append((conversation_id, user_id, model))
         return run_id
@@ -271,7 +271,7 @@ async def test_user_concurrency_limit_skips_and_keeps_pending():
     conversation_id = uuid.uuid4()
     row = make_row(conversation_id)
     limiter = UserRunLimiter(1)
-    limiter.acquire(str(USER_ID), "other-conversation")
+    limiter.enqueue(str(USER_ID), "other-conversation")
     reaper, _, agents, runs, _ = make_reaper([row], user_limiter=limiter)
 
     report = await reaper.reap_once(NOW)

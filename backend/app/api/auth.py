@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Request, Response
 
 from app.core.config import settings
-from app.dependencies.auth import current_user
+from app.dependencies.auth import current_user, is_admin
 from app.dependencies.services import get_auth_service
 from app.models import User
 from app.schemas.auth import LoginIn, RegisterIn, UserOut
@@ -65,4 +65,4 @@ async def logout(
 
 @router.get("/me", response_model=UserOut)
 async def me(user: User = Depends(current_user)):
-    return user
+    return UserOut.model_validate(user).model_copy(update={"is_admin": is_admin(user)})
