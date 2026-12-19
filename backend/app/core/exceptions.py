@@ -27,6 +27,9 @@ class ErrorCode(StrEnum):
     QUESTION_NOT_FOUND = "question_not_found"
     FORBIDDEN = "forbidden"
     PROJECT_NOT_FOUND = "project_not_found"
+    PROJECT_ARCHIVED = "project_archived"
+    PROJECT_DELETE_UNCONFIRMED = "project_delete_unconfirmed"
+    PROJECT_BUSY = "project_busy"
 
 
 class AppError(Exception):

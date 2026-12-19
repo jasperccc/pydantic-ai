@@ -44,13 +44,15 @@ class UsageService:
             alerts.append(
                 f"近 {days} 天成功率仅 {totals['succeeded']}/{totals['runs']}，低于 70%"
             )
-        today = await self._usage.platform_totals(
-            now.replace(hour=0, minute=0, second=0, microsecond=0)
-        )
-        if today["cost_usd"] >= settings.daily_budget_usd:
-            alerts.append(
-                f"今日平台费用 ${today['cost_usd']:.4f} 已达每日预算上限 ${settings.daily_budget_usd}"
+        threshold = settings.platform_daily_alert_usd
+        if threshold > 0:
+            today = await self._usage.platform_totals(
+                now.replace(hour=0, minute=0, second=0, microsecond=0)
             )
+            if today["cost_usd"] >= threshold:
+                alerts.append(
+                    f"今日平台费用 ${today['cost_usd']:.4f} 已达告警阈值 ${threshold}"
+                )
         return {
             "days": days,
             "totals": totals,

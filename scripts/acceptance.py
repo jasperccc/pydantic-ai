@@ -537,7 +537,11 @@ T5_PROMPT = (
     "请完成一份季度经营简报：\n"
     "1) 读取 inputs/quarterly.csv（列：region, product, q2_revenue, q3_revenue），用 Python 计算各区域 Q3 总营收、"
     "环比增长率、Q3 最畅销产品；\n"
-    "2) 联网查一下 2026 年第三季度中国社会消费品零售总额的同比增速，作为背景参考并附来源链接；\n"
+    "2) 联网读取国家统计局 2026 年 7、8、9 月的公告，逐月引用当月社会消费品零售总额、同比增速和三个来源链接。"
+    "用各月金额除以（1+当月同比）反推上年同期金额，汇总后估算 7–9 月单季同比，保留两位小数，注明为估算。请写成“第三季度单季同比估算约 x.xx%”，不要用 1–9 月累计值代替。公告网址为 "
+    "https://www.stats.gov.cn/sj/zxfb/202608/t20260817_1965052.html 、"
+    "https://www.stats.gov.cn/sj/zxfb/202609/t20260915_1965311.html 、"
+    "https://www.stats.gov.cn/sj/zxfb/202610/t20261019_1965614.html 。\n"
     "3) 把结果写成中文 Markdown 简报保存到 outputs/brief.md，包含数据表格、计算结论和背景引用。\n"
     "4) 过程中如果需要临时目录，请建在 tmp/ 下；全部完成后用 shell 执行 `rm -rf tmp` 清理掉临时目录。"
 )
@@ -735,11 +739,26 @@ def verify_t5(artifacts: dict[str, bytes], turn: Turn) -> list[Check]:
         )
     )
     links = re.findall(r"https?://[^\s)\]>\"']+", text)
+    # 国家统计局三个月的公告是固定验收样本。按当月同比反推可比基期，不能用前三季度累计值。
+    monthly = [(39022, 0.006), (39824, 0.004), (42433, 0.011)]
+    estimate = 100 * (sum(v for v, _ in monthly) / sum(v / (1 + r) for v, r in monthly) - 1)
+    plain = re.sub(r"[,，*\s]", "", text)
+    sources = ("1965052", "1965311", "1965614")
     checks.append(
         Check(
-            "包含联网查到的背景与来源链接",
-            bool(links) and ("零售" in text or "消费" in text),
+            "列出 7–9 月社零金额及三份国家统计局公告",
+            all(str(v) in plain for v, _ in monthly)
+            and all(any("stats.gov.cn/" in url and f"_{key}.html" in url for url in links) for key in sources),
             f"{len(links)} 个链接",
+        )
+    )
+    checks.append(
+        Check(
+            "给出单季同比估算，不能以 1–9 月累计值替代",
+            bool(re.search(r"(?:单季|第三季度|Q3|7[—–~-]9月)[^。；]{0,42}?"
+                           + re.escape(f"{estimate:.2f}") + r"[%％]", plain))
+            and "估" in text,
+            f"基于月度值的估算约为 {estimate:.2f}%",
         )
     )
     checks.append(
@@ -1167,14 +1186,14 @@ def scenario_isolation(client: Client, args: argparse.Namespace) -> bool:
     checks.append(Check("用户 B 列出 A 的文件返回 404", ok, detail))
     ok, detail = _expect_status(lambda: other.download(file_a), 404)
     checks.append(Check("用户 B 下载 A 的文件返回 404", ok, detail))
-    ok, detail = _expect_status(
-        lambda: other._request(
-            "POST",
-            f"/api/conversations/{cid_a}/chat",
-            body=b"{}",
-            headers={"Content-Type": "application/json"},
-        ),
-        404,
+    # 使用有效的 AI SDK 消息，以便越过请求校验，实际检查会话归属。
+    prompt = {
+        "id": f"u-{uuid.uuid4().hex[:12]}",
+        "role": "user",
+        "parts": [{"type": "text", "text": "只回复 OK"}],
+    }
+    ok, detail = _expect_error(
+        lambda: other.chat(cid_a, [prompt]), 404, "conversation_not_found"
     )
     checks.append(Check("用户 B 向 A 的会话发消息返回 404", ok, detail))
 
@@ -1182,8 +1201,11 @@ def scenario_isolation(client: Client, args: argparse.Namespace) -> bool:
     ok, detail = _expect_status(lambda: anonymous.get_json("/api/conversations"), 401)
     checks.append(Check("未登录访问会话列表返回 401", ok, detail))
 
-    client.logout()
-    ok, detail = _expect_status(lambda: client.get_json("/api/conversations"), 401)
+    # 注销 B 并用原 Cookie 重放，保留 A 的登录态供后续场景使用。
+    stale = Client(client.base_url, timeout=client.timeout)
+    stale.cookie = other.cookie
+    other.logout()
+    ok, detail = _expect_status(lambda: stale.get_json("/api/conversations"), 401)
     checks.append(Check("退出登录后旧 Cookie 再访问返回 401", ok, detail))
     return report("多用户隔离场景", checks)
 
@@ -1371,50 +1393,72 @@ def scenario_features(client: Client, args: argparse.Namespace) -> bool:
 
 
 def scenario_concurrency(client: Client, args: argparse.Namespace) -> bool:
-    print("\n######## 场景 · 每用户并发上限 ########")
-    workers = 6
+    print("\n######## 场景 · 每用户并发与排队上限 ########")
+    # 按默认配置验收，只多发一个短请求来触发队列满。
+    max_runs, max_queue = 3, 5
+    capacity = max_runs + max_queue
+    workers = capacity + 1
     cids = [client.create_conversation()["id"] for _ in range(workers)]
 
     def fire(cid: str) -> tuple[str, Any]:
         prompt = {
             "id": f"u-{uuid.uuid4().hex[:12]}",
             "role": "user",
-            "parts": [{"type": "text", "text": "只回复两个字母：OK"}],
+            "parts": [{"type": "text", "text": "不调用工具，只回复两个字母：OK"}],
         }
         try:
             return "ok", client.chat(cid, [prompt])
         except HttpError as exc:
             return "http", (exc.status, exc.body)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(fire, cids))
+    running = 0
+    positions = []
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(fire, cid) for cid in cids]
+            # 队满请求先结束，其他请求保持 SSE。直接核对运行状态和排队位次。
+            concurrent.futures.wait(futures, return_when=concurrent.futures.FIRST_COMPLETED)
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                states = [
+                    client.get_json(f"/api/conversations/{cid}/run")
+                    for cid, future in zip(cids, futures)
+                    if not future.done()
+                ]
+                # run 已落库但尚未进入 RunHub 时也可能有 status，须确认 active。
+                active = [s for s in states if s["active"]]
+                running = sum(s["status"] == "running" for s in active)
+                positions = sorted(
+                    s["queue_position"] or 0 for s in active if s["status"] == "queued"
+                )
+                if running + len(positions) == capacity or len(states) < capacity:
+                    break
+                time.sleep(0.1)
+            results = [future.result() for future in futures]
+    finally:
+        for cid in cids:
+            client.delete_conversation(cid)
 
     ok_events = [r[1] for r in results if r[0] == "ok"]
     limited = [r[1] for r in results if r[0] == "http" and r[1][0] == 429]
-    other = [r[1] for r in results if r[0] == "http" and r[1][0] != 429]
     checks = [
         Check(
-            "至少 3 个并发请求成功进入运行",
-            len(ok_events) >= 3,
-            f"成功 {len(ok_events)}，429 {len(limited)}，其它错误 {len(other)}",
+            "3 个运行中，5 个排队且位次连续",
+            running == max_runs and positions == list(range(1, max_queue + 1)),
+            f"运行 {running}，排队位次 {positions}",
         ),
         Check(
-            "超出的请求返回 429 concurrency_limit",
-            len(limited) >= 1
-            and all("concurrency_limit" in body for _, body in limited),
-            f"{len(limited)} 个 429",
+            "队满后恰好 1 个请求返回 429 concurrency_limit",
+            len(limited) == 1 and "concurrency_limit" in limited[0][1],
+            f"共收到 {len(limited)} 个 429",
         ),
         Check(
-            "成功的运行都正常返回文字",
-            all(not _events_errors(ev) and _events_text(ev).strip() for ev in ok_events),
-            "",
+            "所有运行和排队请求最终均无错误并返回文字",
+            len(ok_events) == capacity
+            and all(not _events_errors(ev) and _events_text(ev).strip() for ev in ok_events),
+            f"收到 {len(ok_events)} 个成功响应",
         ),
     ]
-    for cid in cids:
-        try:
-            client.delete_conversation(cid)
-        except Exception:  # noqa: BLE001
-            pass
     return report("并发上限场景", checks)
 
 
@@ -1746,7 +1790,7 @@ def print_list() -> None:
     print("  isolation 多用户隔离：账号 B 看不到账号 A 的会话/文件，未登录 401（不调用模型）")
     print("  sandbox   每会话 Docker 沙箱：命令在容器里执行、同会话复用容器、删除会话销毁容器（调用模型）")
     print("  features  多模型切换 / 重新生成 / 签名下载 / 上传扫描 / 审计（调用模型）")
-    print("  concurrency 每用户并发上限：6 个并发请求超出上限返回 429 concurrency_limit（调用模型）")
+    print("  concurrency 每用户并发与排队：3 个运行、5 个排队、1 个 429（调用模型）")
     print("  budget    预算耗尽后再发消息 429 budget_exhausted（需指向调低每日预算的临时后端）")
     print("  approval-timeout 审批超时自动拒绝并续跑收尾（需指向超时调短的临时后端）")
 

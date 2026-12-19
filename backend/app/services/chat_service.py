@@ -26,6 +26,7 @@ from app.core.exceptions import (
     AppError,
     BudgetExhausted,
     CheckpointNotFound,
+    ConversationBusy,
     ConversationNotFound,
     ErrorCode,
     QuestionNotFound,
@@ -180,15 +181,23 @@ class ChatService:
         return self._hub
 
     async def begin(self, conversation_id: uuid.UUID, user_id: uuid.UUID) -> RunSession:
-        conversation = await self._conversations.get_for_user(conversation_id, user_id)
-        if conversation is None:
-            raise ConversationNotFound()
         cid = str(conversation_id)
         user_key = str(user_id)
-        await self._locks.acquire(cid)  # 忙时抛 ConversationBusy
+        # 先持锁再读取项目归属，避免并发删除项目后用旧目录启动任务。
+        try:
+            await self._locks.acquire(cid)
+        except ConversationBusy:
+            if await self._conversations.get_for_user(conversation_id, user_id) is None:
+                raise ConversationNotFound() from None
+            raise
         run_id: uuid.UUID | None = None
         queued = False
         try:
+            conversation = await self._conversations.get_for_user(
+                conversation_id, user_id
+            )
+            if conversation is None:
+                raise ConversationNotFound()
             # 有名额直接运行；名额满则进入队列（position >= 1）；队列也满抛 429
             position = self._user_limiter.enqueue(user_key, cid)
             queued = position > 0
@@ -428,8 +437,7 @@ class ChatService:
         prompt: str | None = None,
     ) -> str:
         """从某个 run 的检查点继续执行（失败重试 / 沙箱换新后继续），返回新 run_id。"""
-        conversation = await self._conversations.get_for_user(conversation_id, user_id)
-        if conversation is None:
+        if await self._conversations.get_for_user(conversation_id, user_id) is None:
             raise ConversationNotFound()
         if self._step_store is None:
             raise CheckpointNotFound()
@@ -445,54 +453,16 @@ class ChatService:
             target_run_id = str(latest.id)
         history = await load_checkpoint(self._step_store, target_run_id)
 
-        cid = str(conversation_id)
-        user_key = str(user_id)
-        await self._locks.acquire(cid)
-        new_run_id: uuid.UUID | None = None
-        queued = False
-        try:
-            position = self._user_limiter.enqueue(user_key, cid)
-            queued = position > 0
-            remaining = await self._budget.remaining_usd(user_key)
-            if remaining < self._min_run_budget:
-                raise BudgetExhausted(float(self._budget.budget_usd), float(remaining))
-            prompt_version, _ = resolve_prompt(user_key)
-            new_run_id = await self._runs.start(
-                conversation_id,
-                user_id,
-                conversation.model,
-                prompt_version=prompt_version,
-            )
-            agent = await self._agents.get(
-                cid,
-                conversation.model,
-                user_id=user_key,
-                workspace_key=workspace_key(
-                    conversation_id, getattr(conversation, "project_id", None)
-                ),
-            )
-            project_ref = await self._project_workspace_ref(conversation)
-            workspace = await resolve_workspace(
-                self._sandbox, conversation, project_ref
-            )
-        except BaseException as exc:
-            if new_run_id is not None:
-                await self._runs.fail(new_run_id, "request_error", str(exc)[:500])
-            self._user_limiter.release(user_key, cid)
-            self._locks.release(cid)
-            if isinstance(exc, AppError):
-                raise
-            logger.exception("failed to start resume run for %s", conversation_id)
-            raise RunStartFailed() from exc
-
-        assert new_run_id is not None
+        # 读取检查点时项目可能被删除。与普通新任务共用锁内的会话归属检查。
+        session = await self.begin(conversation_id, user_id)
+        session.message_history = history
         prompt_text = (prompt or "").strip() or DEFAULT_RESUME_PROMPT
         raw_body = json.dumps(
             {
-                "id": cid,
+                "id": str(conversation_id),
                 "messages": [
                     {
-                        "id": f"resume-{new_run_id}",
+                        "id": f"resume-{session.run_id}",
                         "role": "user",
                         "parts": [{"type": "text", "text": prompt_text}],
                     }
@@ -500,18 +470,11 @@ class ChatService:
                 "trigger": "submit-message",
             }
         ).encode()
-        session = RunSession(
-            conversation_id=conversation_id,
-            user_id=user_id,
-            run_id=new_run_id,
-            agent=agent,
-            conversation_store=self._history.raw_store,
-            deps=AgentDeps(user_id=user_key),
-            workspace=workspace,
-            queued=queued,
-            message_history=history,
-        )
-        return await self.launch(session, raw_body, [])
+        try:
+            return await self.launch(session, raw_body, [])
+        except BaseException:
+            await self.abort(session)
+            raise
 
     async def _project_workspace_ref(self, conversation) -> str | None:
         project_id = getattr(conversation, "project_id", None)

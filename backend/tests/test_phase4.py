@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
@@ -11,7 +12,9 @@ from sqlalchemy.dialects import postgresql
 from app.agents.prompts import PROMPT_VERSIONS, resolve_prompt
 from app.core.config import settings
 from app.core.exceptions import AppError, ConversationNotFound, ProjectNotFound
+from app.locks import ConversationLocks
 from app.repositories.run_repository import UsageRepository
+from app.services.conversation_service import ConversationService
 from app.services.eval_service import EvalService
 from app.services.feedback_service import FeedbackService
 from app.services.memory_service import MemoryService
@@ -19,7 +22,13 @@ from app.services.project_service import ProjectService
 from app.services.templates import list_templates
 from app.services.usage_service import UsageService
 from app.storage.local import LocalStorage
-from tests.fakes import FakeConversationRepo, FakeDb, FakeFileRepo
+from tests.fakes import (
+    FakeConversationRepo,
+    FakeDb,
+    FakeFileRepo,
+    FakeHistory,
+    FakeRunRepo,
+)
 
 USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
@@ -27,6 +36,7 @@ USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 class FakeProjectRepo:
     def __init__(self):
         self.items = {}
+        self.pending = set()
 
     def create(self, *, id, user_id, name, description=None):
         now = datetime.now(UTC)
@@ -35,20 +45,28 @@ class FakeProjectRepo:
             user_id=user_id,
             name=name,
             description=description,
+            archived=False,
             created_at=now,
             updated_at=now,
         )
         self.items[id] = project
         return project
 
-    async def get_for_user(self, project_id, user_id):
+    async def get_for_user(self, project_id, user_id, *, for_update=False):
         project = self.items.get(project_id)
         if project is None or project.user_id != user_id:
             return None
         return project
 
-    async def list_for_user(self, user_id, limit=100):
-        return [p for p in self.items.values() if p.user_id == user_id][:limit]
+    async def list_for_user(self, user_id, limit=100, *, archived=False):
+        return [
+            p
+            for p in self.items.values()
+            if p.user_id == user_id and p.archived == archived
+        ][:limit]
+
+    async def has_pending_work(self, conversation_ids):
+        return bool(self.pending.intersection(conversation_ids))
 
     async def delete(self, project):
         self.items.pop(project.id, None)
@@ -77,6 +95,8 @@ def project_env(tmp_path):
         storage=storage,
         agents=agents,
         files=files,
+        locks=ConversationLocks(),
+        sandbox=AsyncMock(),
     )
     return db, projects, conversations, storage, agents, files, service
 
@@ -120,10 +140,117 @@ async def test_project_crud_and_shared_workspace(project_env):
     assert updated.name == "Q4 销售"
     assert updated.description == "年度"
 
-    await service.delete(project.id, USER_ID)
-    assert conversation.project_id is None
-    assert str(conversation.id) in agents.dropped
+    storage.save_input(str(project.id), "data.csv", b"sample")
+    await service.update(project.id, USER_ID, archived=True)
+    assert await service.list(USER_ID) == []
+    archived = await service.list(USER_ID, archived=True)
+    assert archived[0]["archived"] and archived[0]["conversation_count"] == 1
+    assert conversation.project_id == project.id
+    assert storage.read(str(project.id), "inputs/data.csv") == b"sample"
+    assert not agents.dropped
+    await service.update(project.id, USER_ID, archived=False)
+    assert await service.list(USER_ID, archived=True) == []
+    assert (await service.list(USER_ID))[0]["id"] == project.id
+    assert storage.read(str(project.id), "inputs/data.csv") == b"sample"
+
+
+@pytest.mark.asyncio
+async def test_archived_project_blocks_new_conversations_until_restored(project_env):
+    db, projects, conversations, storage, agents, _, service = project_env
+    project = await service.create(USER_ID, "销售")
+    chats = ConversationService(
+        db,
+        projects=projects,
+        conversations=conversations,
+        runs=FakeRunRepo(),
+        storage=storage,
+        history=FakeHistory(),
+        agents=agents,
+        locks=ConversationLocks(),
+        sandbox=AsyncMock(),
+    )
+    await service.update(project.id, USER_ID, archived=True)
+    with pytest.raises(AppError) as error:
+        await chats.create(USER_ID, project.id)
+    assert error.value.status_code == 409
+    assert not conversations.items
+    await service.update(project.id, USER_ID, archived=False)
+    assert (await chats.create(USER_ID, project.id)).project_id == project.id
+
+
+@pytest.mark.asyncio
+async def test_project_delete_requires_owner_archive_and_confirmation(project_env):
+    _, _, _, storage, _, _, service = project_env
+    project = await service.create(USER_ID, "销售")
+    storage.save_input(str(project.id), "keep.txt", b"keep")
+    with pytest.raises(AppError) as error:
+        await service.delete(project.id, USER_ID, confirm=True)
+    assert error.value.status_code == 409
+    await service.update(project.id, USER_ID, archived=True)
+    with pytest.raises(ProjectNotFound):
+        await service.delete(project.id, uuid.uuid4(), confirm=True)
+    with pytest.raises(AppError) as error:
+        await service.delete(project.id, USER_ID)
+    assert error.value.status_code == 409
+    assert storage.read(str(project.id), "inputs/keep.txt") == b"keep"
+    assert len(await service.list(USER_ID, archived=True)) == 1
+
+
+@pytest.mark.asyncio
+async def test_project_delete_blocks_busy_then_cleans_only_shared_files(project_env):
+    _, projects, conversations, storage, agents, files, service = project_env
+    project = await service.create(USER_ID, "共享")
+    shared = [
+        conversations.create(
+            id=uuid.uuid4(),
+            user_id=USER_ID,
+            title="会话",
+            model=settings.default_model,
+            workspace_ref="docker:shared",
+            project_id=project.id,
+        )
+        for _ in range(2)
+    ]
+    storage.save_input(str(project.id), "input.csv", b"a")
+    other = uuid.uuid4()
+    for cid in [shared[0].id, shared[1].id, other]:
+        files.create(
+            id=uuid.uuid4(),
+            conversation_id=cid,
+            run_id=None,
+            kind="input",
+            path="inputs/input.csv",
+            filename="input.csv",
+            mime="text/csv",
+            size_bytes=1,
+            sha256=None,
+        )
+    await service.update(project.id, USER_ID, archived=True)
+    await service._locks.acquire(str(shared[1].id))
+    with pytest.raises(AppError) as error:
+        await service.delete(project.id, USER_ID, confirm=True)
+    assert error.value.status_code == 409
+    assert not service._locks.is_locked(str(shared[0].id))
+    assert service._locks.is_locked(str(shared[1].id))
+    service._locks.release(str(shared[1].id))
+
+    projects.pending.add(shared[0].id)
+    with pytest.raises(AppError) as error:
+        await service.delete(project.id, USER_ID, confirm=True)
+    assert error.value.status_code == 409
+    assert all(c.project_id == project.id for c in shared)
+    assert storage.read(str(project.id), "inputs/input.csv") == b"a"
+    assert len(files.items) == 3
+    service._sandbox.destroy.assert_not_awaited()
+
+    projects.pending.clear()
+    await service.delete(project.id, USER_ID, confirm=True)
+    assert all(c.project_id is None and c.workspace_ref is None for c in shared)
+    assert all(c.id in conversations.items for c in shared)
+    assert [row.conversation_id for row in files.items.values()] == [other]
+    assert set(agents.dropped) == {str(c.id) for c in shared}
     assert not storage.workspace_path(str(project.id)).exists()
+    service._sandbox.destroy.assert_awaited_once()
     with pytest.raises(ProjectNotFound):
         await service.update(project.id, USER_ID, name="x")
 
@@ -343,7 +470,7 @@ class FakeCountDb:
 
 
 @pytest.mark.asyncio
-async def test_usage_service_me_and_overview_alerts():
+async def test_usage_service_me_and_overview_alerts(monkeypatch):
     repo = FakeUsageRepo()
     service = UsageService(FakeDb(), usage=repo)
     me = await service.me(USER_ID, days=7)
@@ -359,8 +486,14 @@ async def test_usage_service_me_and_overview_alerts():
     assert any("成功率" in alert for alert in overview["alerts"])
 
     repo.today_cost = settings.daily_budget_usd + 1
-    overview = await UsageService(FakeCountDb(), usage=repo).overview(days=30)
-    assert any("每日预算" in alert for alert in overview["alerts"])
+    for threshold, expected in [
+        (0, False),
+        (repo.today_cost + 1, False),
+        (repo.today_cost, True),
+    ]:
+        monkeypatch.setattr(settings, "platform_daily_alert_usd", threshold)
+        overview = await UsageService(FakeCountDb(), usage=repo).overview(days=30)
+        assert any("今日平台费用" in alert for alert in overview["alerts"]) is expected
 
 
 def test_usage_repository_sql_compiles():

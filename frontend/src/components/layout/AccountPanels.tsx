@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import { FolderPlus, Loader2, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { errorMessage } from '@/api/client'
-import type { User } from '@/api/types'
+import type { Project, User } from '@/api/types'
 import { formatCost, formatDuration, formatTokens } from '@/lib/format'
 import {
   useAdminOverview,
+  useArchiveProject,
   useCreateProject,
   useCreateProjectConversation,
   useDeleteMemory,
@@ -17,6 +18,7 @@ import {
   useProjects,
 } from '@/queries/usePhase4'
 import { Button } from '@/components/ui/Button'
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { IconButton } from '@/components/ui/IconButton'
 import { Spinner } from '@/components/ui/Spinner'
 
@@ -53,6 +55,9 @@ function PanelShell({
       }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-border bg-bg shadow-xl sm:h-auto sm:max-h-[82vh] sm:max-w-[720px] sm:rounded-2xl"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
@@ -77,13 +82,42 @@ function ProjectsPanel({
   onOpenConversation: (id: string) => void
   onClose: () => void
 }) {
-  const { data: projects = [], isPending } = useProjects()
+  const [archived, setArchived] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<Project | null>(null)
+  const { data: projects = [], isPending, isError, refetch } = useProjects(archived)
+  const archiveProject = useArchiveProject()
   const createProject = useCreateProject()
   const deleteProject = useDeleteProject()
   const createConversation = useCreateProjectConversation()
   const [name, setName] = useState('')
   const [expanded, setExpanded] = useState<string | null>(null)
-  const { data: projectConversations = [] } = useProjectConversations(expanded)
+  const conversations = useProjectConversations(expanded)
+  const busy = archiveProject.isPending || deleteProject.isPending || createConversation.isPending
+
+  const toggleArchive = (project: Project) => {
+    archiveProject.mutate(
+      { id: project.id, archived: !archived },
+      {
+        onSuccess: () => {
+          setExpanded(null)
+          toast.success(archived ? '项目已恢复' : '项目已归档，可在「已归档」中恢复')
+        },
+        onError: (e) => toast.error(errorMessage(e, '更新项目失败，请重试')),
+      },
+    )
+  }
+
+  const confirmDelete = () => {
+    if (!pendingDelete || busy) return
+    deleteProject.mutate(pendingDelete.id, {
+      onSuccess: () => {
+        setExpanded(null)
+        toast.success('项目与共享文件已删除，聊天记录已保留')
+      },
+      onError: (e) => toast.error(errorMessage(e, '删除项目失败，请重试')),
+    })
+    setPendingDelete(null)
+  }
 
   const submit = () => {
     const clean = name.trim()
@@ -102,32 +136,62 @@ function ProjectsPanel({
 
   return (
     <PanelShell title={TITLES.projects} onClose={onClose}>
-      <p className="mb-3 text-[12.5px] leading-relaxed text-text-3">
-        同一项目下的多个会话共享工作区文件（inputs/ 与 outputs/），适合围绕同一份资料连续做多个任务。
-      </p>
-      <div className="mb-4 flex gap-2">
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') submit()
-          }}
-          placeholder="新项目名称，例如：Q4 销售分析"
-          className="h-11 min-w-0 flex-1 rounded-lg border border-border bg-bg px-2.5 text-[16px] outline-none focus:border-accent focus:ring-2 focus:ring-accent/15 sm:h-8 sm:text-[13px]"
-        />
-        <Button variant="primary" disabled={!name.trim() || createProject.isPending} onClick={submit}>
-          <FolderPlus size={14} />
-          创建
-        </Button>
+      <div className="mb-3 flex gap-1" role="group" aria-label="项目状态">
+        {[false, true].map((value) => (
+          <Button
+            key={String(value)}
+            size="sm"
+            variant="ghost"
+            aria-pressed={archived === value}
+            className="aria-pressed:bg-surface-2 aria-pressed:font-medium aria-pressed:text-text"
+            onClick={() => {
+              setExpanded(null)
+              setArchived(value)
+            }}
+          >
+            {value ? '已归档' : '使用中'}
+          </Button>
+        ))}
       </div>
+      <p className="mb-3 text-[13px] leading-relaxed text-text-2">
+        {archived
+          ? '会话和共享文件仍可使用。恢复项目后可以新建会话。'
+          : '同一项目内的会话共享输入文件和产物。归档会保留会话和文件。'}
+      </p>
+      {!archived && (
+        <form
+          className="mb-4 flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            submit()
+          }}
+        >
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            name="projectName"
+            aria-label="新项目名称"
+            autoComplete="off"
+            maxLength={80}
+            placeholder="项目名称，例如 Q4 销售分析…"
+            className="h-11 min-w-0 flex-1 rounded-lg border border-border bg-bg px-2.5 text-[16px] outline-none focus:border-accent focus:ring-2 focus:ring-accent/15 sm:h-8 sm:text-[13px]"
+          />
+          <Button type="submit" variant="primary" disabled={!name.trim() || createProject.isPending}>
+            <FolderPlus size={14} aria-hidden="true" />
+            创建
+          </Button>
+        </form>
+      )}
 
-      {isPending ? (
+      {isError ? (
+        <Button variant="ghost" onClick={() => void refetch()}>项目加载失败，点击重试</Button>
+      ) : isPending ? (
         <div className="flex items-center gap-2 py-6 text-[13px] text-text-3">
           <Spinner size={14} /> 加载中…
         </div>
       ) : projects.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-[13px] text-text-3">
-          还没有项目。创建一个项目后，在里面新建的会话会共享文件。
+          {archived ? '还没有已归档的项目。' : '还没有项目。输入名称即可创建。'}
         </div>
       ) : (
         <ul className="space-y-2">
@@ -136,6 +200,7 @@ function ProjectsPanel({
               <div className="flex items-center gap-1.5 px-3 py-2.5 sm:gap-2">
                 <button
                   type="button"
+                  aria-expanded={expanded === project.id}
                   onClick={() => setExpanded(expanded === project.id ? null : project.id)}
                   className="min-w-0 flex-1 text-left"
                 >
@@ -145,41 +210,55 @@ function ProjectsPanel({
                     {project.description ? ` · ${project.description}` : ''}
                   </div>
                 </button>
+                {!archived && (
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() =>
+                      createConversation.mutate(project.id, {
+                        onSuccess: (created) => {
+                          onOpenConversation(created.id)
+                          onClose()
+                        },
+                        onError: (e) => toast.error(errorMessage(e, '新建项目会话失败')),
+                      })
+                    }
+                  >
+                    新建会话
+                  </Button>
+                )}
                 <Button
                   size="sm"
-                  disabled={createConversation.isPending}
-                  onClick={() =>
-                    createConversation.mutate(project.id, {
-                      onSuccess: (created) => {
-                        onOpenConversation(created.id)
-                        onClose()
-                      },
-                      onError: (e) => toast.error(errorMessage(e, '新建项目会话失败')),
-                    })
-                  }
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => toggleArchive(project)}
                 >
-                  新建会话
+                  {archived ? '恢复' : '归档'}
                 </Button>
-                <IconButton
-                  label={`删除项目 ${project.name}`}
-                  className="text-text-3 hover:text-danger"
-                  onClick={() =>
-                    deleteProject.mutate(project.id, {
-                      onSuccess: () => toast.success('项目已删除，会话已保留'),
-                      onError: (e) => toast.error(errorMessage(e, '删除项目失败')),
-                    })
-                  }
-                >
-                  <Trash2 size={14} />
-                </IconButton>
+                {archived && (
+                  <IconButton
+                    label={`永久删除项目 ${project.name}`}
+                    className="hover:text-danger"
+                    disabled={busy}
+                    onClick={() => setPendingDelete(project)}
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                  </IconButton>
+                )}
               </div>
               {expanded === project.id && (
                 <div className="border-t border-border px-3 py-2">
-                  {projectConversations.length === 0 ? (
+                  {conversations.isPending ? (
+                    <Spinner size={14} />
+                  ) : conversations.isError ? (
+                    <Button variant="ghost" onClick={() => void conversations.refetch()}>
+                      会话加载失败，点击重试
+                    </Button>
+                  ) : conversations.data.length === 0 ? (
                     <div className="text-[12px] text-text-3">项目里还没有会话。</div>
                   ) : (
                     <ul className="space-y-0.5">
-                      {projectConversations.map((c) => (
+                      {conversations.data.map((c) => (
                         <li key={c.id}>
                           <button
                             type="button"
@@ -201,6 +280,14 @@ function ProjectsPanel({
           ))}
         </ul>
       )}
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="永久删除项目和共享文件？"
+        description={`「${pendingDelete?.name}」的所有输入文件、产物和其他工作区文件都会永久删除，无法恢复。聊天记录和账号记忆会保留。请先备份重要文件。`}
+        confirmLabel="永久删除"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={confirmDelete}
+      />
     </PanelShell>
   )
 }
@@ -208,11 +295,12 @@ function ProjectsPanel({
 function MemoryPanel({ onClose }: { onClose: () => void }) {
   const { data: files = [], isPending } = useMemory()
   const deleteMemory = useDeleteMemory()
+  const [pending, setPending] = useState<string | null>(null)
 
   return (
     <PanelShell title="记忆（Agent 跨会话记住的偏好）" onClose={onClose}>
       <p className="mb-3 text-[12.5px] leading-relaxed text-text-3">
-        对话中你明确说过的偏好（例如称呼、输出风格、常做的工作）会被记住，下次新会话自动生效。这里可以查看并逐条删除。
+        对话中你明确说过的偏好（例如称呼、输出风格、常做的工作）会被记住，下次新会话自动生效。删除会话不会清除账号记忆，可以在这里逐条删除。
       </p>
       {isPending ? (
         <div className="flex items-center gap-2 py-6 text-[13px] text-text-3">
@@ -231,12 +319,7 @@ function MemoryPanel({ onClose }: { onClose: () => void }) {
                 <button
                   type="button"
                   disabled={deleteMemory.isPending}
-                  onClick={() =>
-                    deleteMemory.mutate(file.path, {
-                      onSuccess: () => toast.success('已删除这条记忆'),
-                      onError: (e) => toast.error(errorMessage(e, '删除失败')),
-                    })
-                  }
+                  onClick={() => setPending(file.path)}
                   className="inline-flex items-center gap-1 rounded-md px-2.5 py-2 text-[12px] text-text-3 hover:bg-surface-2 hover:text-danger sm:py-1"
                 >
                   <Trash2 size={12} /> 删除
@@ -249,6 +332,20 @@ function MemoryPanel({ onClose }: { onClose: () => void }) {
           ))}
         </ul>
       )}
+      <ConfirmDialog
+        open={pending !== null}
+        title="删除这条账号记忆？"
+        description="删除后，新会话将不再使用这条记忆。已有聊天记录会保留。"
+        onCancel={() => setPending(null)}
+        onConfirm={() => {
+          if (!pending) return
+          deleteMemory.mutate(pending, {
+            onSuccess: () => toast.success('已删除这条记忆'),
+            onError: (e) => toast.error(errorMessage(e, '删除失败，请重试')),
+          })
+          setPending(null)
+        }}
+      />
     </PanelShell>
   )
 }

@@ -11,8 +11,20 @@ import {
 import type { Conversation, Project } from '@/api/types'
 import { queryKeys } from './keys'
 
-export function useProjects() {
-  return useQuery({ queryKey: queryKeys.projects, queryFn: projectsApi.list })
+export function useProjects(archived: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.projects, archived],
+    queryFn: () => projectsApi.list(archived),
+  })
+}
+
+export function useArchiveProject() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, archived }: { id: string; archived: boolean }) =>
+      projectsApi.setArchived(id, archived),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.projects }),
+  })
 }
 
 export function useCreateProject() {
@@ -30,9 +42,15 @@ export function useDeleteProject() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => projectsApi.remove(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.projects })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations })
+    onSuccess: (_, id) => {
+      queryClient.removeQueries({ queryKey: queryKeys.projectConversations(id) })
+      queryClient.removeQueries({ queryKey: ['fileText'] })
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.projects }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.conversations }),
+        queryClient.invalidateQueries({ queryKey: ['conversation'] }),
+        queryClient.invalidateQueries({ queryKey: ['files'] }),
+      ])
     },
   })
 }

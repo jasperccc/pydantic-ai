@@ -31,7 +31,7 @@ python3 scripts/acceptance.py --scenario sandbox --approve
 # 4.7 体验与安全场景（调用模型：多模型切换、重新生成、签名下载、上传扫描、审计）
 python3 scripts/acceptance.py --scenario features
 
-# 4.8 并发上限场景（调用模型：6 个并发请求，超出每用户 3 个上限的返回 429 concurrency_limit）
+# 4.8 并发上限场景（调用模型：9 个并发请求，3 个运行中、5 个排队、1 个返回 429 concurrency_limit）
 python3 scripts/acceptance.py --scenario concurrency
 
 # 5. 限额场景：另起一个调低限额的临时后端，把脚本指过去（不影响主服务）
@@ -105,7 +105,7 @@ python3 scripts/acceptance.py --scenario approval-timeout --base-url http://127.
 
   > 请完成一份季度经营简报：
   > 1) 读取 inputs/quarterly.csv（列：region, product, q2_revenue, q3_revenue），用 Python 计算各区域 Q3 总营收、环比增长率、Q3 最畅销产品；
-  > 2) 联网查一下 2026 年第三季度中国社会消费品零售总额的同比增速，作为背景参考并附来源链接；
+  > 2) 联网读取国家统计局 2026 年 7、8、9 月的公告，逐月引用当月社会消费品零售总额、同比增速和三个来源链接。用各月金额除以（1+当月同比）反推上年同期金额，汇总后估算 7–9 月单季同比，保留两位小数，注明为估算。请写成“第三季度单季同比估算约 x.xx%”，不要用 1–9 月累计值代替。公告网址为 https://www.stats.gov.cn/sj/zxfb/202608/t20260817_1965052.html 、https://www.stats.gov.cn/sj/zxfb/202609/t20260915_1965311.html 、https://www.stats.gov.cn/sj/zxfb/202610/t20261019_1965614.html 。
   > 3) 把结果写成中文 Markdown 简报保存到 outputs/brief.md，包含数据表格、计算结论和背景引用。
   > 4) 过程中如果需要临时目录，请建在 tmp/ 下；全部完成后用 shell 执行 `rm -rf tmp` 清理掉临时目录。
 
@@ -151,7 +151,7 @@ python3 scripts/acceptance.py --scenario approval-timeout --base-url http://127.
 
 ## 场景 · 每用户并发上限
 
-`python3 scripts/acceptance.py --scenario concurrency`（默认 `MAX_CONCURRENT_RUNS_PER_USER=3`）：6 个并发对话请求同时发出，检查至少 3 个成功进入运行、超出的返回 429 `concurrency_limit`、成功的运行都正常返回文字；结束后删除这些会话。
+`python3 scripts/acceptance.py --scenario concurrency`（默认 `MAX_CONCURRENT_RUNS_PER_USER=3`）：同时发出 9 个请求，检查 3 个运行中、5 个按位次排队、1 个返回 429 `concurrency_limit`，前 8 个均正常返回文字；结束后删除这些会话。
 
 ## 场景 · 预算耗尽后拒绝新消息
 
@@ -196,3 +196,13 @@ python3 scripts/acceptance.py --scenario approval-timeout --base-url http://127.
 - **模板**：新会话空状态显示 5 个模板卡片，点击预填提示词并提示需要上传的文件。
 - **反馈**：助手消息下点赞/踩 → `GET /api/feedback?rating=-1`（管理员）能看到踩的案例与评论。
 - **用量**：侧栏「用量」查看个人近 7/30/90 天的运行次数、费用、tokens、平均耗时与按模型/提示词版本的 breakdown；`ADMIN_EMAILS` 或 `role=admin` 的账号额外看到平台总览、Top 用户、告警与评测记录。
+
+## 项目归档版本回归（2026-12-19）
+
+基于 `e68bd56` 的修复版在独立 PostgreSQL、Docker 沙箱和 Nginx 上调用真实 DeepSeek。T1–T5 与隔离、并发、审批、审批超时、限额、预算、沙箱、功能八个场景共 96 项检查通过。T5 首次使用了累计数据，收紧单季口径检查后重跑，通过 7–9 月的当月数据估算同比约 0.71%。并发场景按当前运行与排队上限复验。
+
+浏览器新增回归路径如下，使用一次性账号和项目。
+
+1. 上传两行数据（210 与 86），要求 Agent 写出合计。网页下载和未登录客户端通过签名链接取得的文件均为 296。
+2. 归档后确认签名仍有效，恢复并再次归档。按 Escape 取消永久删除，应保留项目面板。确认删除后，旧链接返回 404，会话仍可打开，文件列表为空。
+3. 通过独立集成测试确认正在运行、待审批或未显式确认时后端阻止永久删除。迁移 0006 → 0007 → 0006 → 0007 通过。

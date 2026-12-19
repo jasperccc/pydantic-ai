@@ -103,7 +103,7 @@ class FakeConversationRepo:
     async def get(self, conversation_id):
         return self.items.get(conversation_id)
 
-    async def get_for_user(self, conversation_id, user_id):
+    async def get_for_user(self, conversation_id, user_id, *, for_update=False):
         conversation = self.items.get(conversation_id)
         if (
             conversation is None
@@ -116,11 +116,11 @@ class FakeConversationRepo:
     async def list_for_user(self, user_id, limit=100):
         return [c for c in self.items.values() if c.user_id == user_id][:limit]
 
-    async def list_by_project(self, project_id):
+    async def list_by_project(self, project_id, *, for_update=False):
         return [
             c
             for c in self.items.values()
-            if c.project_id == project_id and c.status == "active"
+            if c.project_id == project_id and (for_update or c.status == "active")
         ]
 
     async def find_project_workspace_ref(self, project_id):
@@ -236,6 +236,11 @@ class FakeFileRepo:
             for r in self.items.values()
             if getattr(r, "project_id", None) == project_id
         ]
+
+    async def delete_for_conversations(self, conversation_ids):
+        for record in list(self.items.values()):
+            if record.conversation_id in conversation_ids:
+                await self.delete(record)
 
     async def delete(self, record):
         self.items.pop(record.id, None)

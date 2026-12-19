@@ -23,7 +23,7 @@
 | D14 | 长任务 | 阶段 1 只把 run 状态落库；阶段 3 做后台运行 + 取消 + 断线重连 + 检查点 |
 | D15 | 沙箱联网 | 阶段 2 起默认禁网；装包/查资料走白名单（PyPI 等）或服务端代理 |
 | D16 | 记忆 | 阶段 2 之后再做；先会话内，跨会话记忆更晚 |
-| D17 | 数据删除 | 用户删除会话时消息、产物、沙箱、记忆一起删 |
+| D17 | 数据删除 | 删除普通会话清理消息和独立工作区。删除项目会话保留共享工作区。用户记忆通过记忆管理独立删除。项目先归档，可恢复。永久删除需明确确认，保留聊天记录，清理共享文件和文件记录。 |
 | D18 | MCP | 阶段 4 再接 |
 | D19 | 主题与移动端 | 桌面优先（≥1280px），移动端阶段 1 不做；阶段 1 亮色为主，暗色 token 备好、切换开关阶段 2 开放 |
 
@@ -174,13 +174,13 @@
   - 并发与通知：`UserRunLimiter` 增加 FIFO 排队与 `queue_position`（`MAX_QUEUE_PER_USER=5`）；`notifications` 表（迁移 0005）在 run 完成/失败时写入，前端铃铛轮询 + 全部已读。
   - AskUser：`AskUser(answerer=broker.ask)` 注册 `ask_user_question` 工具，`AskUserBroker` 进程内按会话挂起等待，`POST /conversations/{id}/answer` 提交或跳过，前端 `AskUserCard` 渲染选择题卡片。
 - 2026-12-19 阶段 4 质量与规模化：
-  - 项目制工作区：`projects` 表 + `conversations.project_id`（迁移 0006，FK SET NULL）；同项目会话以 `project_id` 作为工作区/沙箱 key（`workspace_key()`），共享 `inputs/` 与 `outputs/` 与同一个沙箱容器（`find_project_workspace_ref`）；删除项目时会话脱离项目并保留，项目目录删除。
+  - 项目制工作区：`projects` 表 + `conversations.project_id`（迁移 0006，FK SET NULL）；同项目会话以 `project_id` 作为工作区/沙箱 key（`workspace_key()`），共享 `inputs/` 与 `outputs/` 与同一个沙箱容器（`find_project_workspace_ref`）；归档与删除遵循 D17。
   - 记忆：`Memory(store=PostgresMemoryStore(pool, table="agent_memory"), namespace=user_id, heading="用户记忆", max_tokens=1500)`，提供读写/搜索/删除工具并在首轮注入快照；`GET /api/memory` 查看、`DELETE /api/memory?path=` 逐条删除（校验用户前缀）。
   - 模板：`GET /api/templates` 返回 5 个内置模板（数据分析报告、调研报告、表格清洗、写个小工具、文件整理），前端空状态卡片一键预填提示词并提示需要上传的文件。
   - 提示词版本与灰度：`app/agents/prompts.py` 的 `PROMPT_VERSIONS` + `resolve_prompt(user_id)` 按 `sha256(user:version)%100 < PROMPT_CANARY_PERCENT` 灰度；每次 run 把实际版本写入 `runs.prompt_version`。
   - 评测回归：`scripts/eval_suite.py` 复用 `scripts/acceptance.py` 的 T1–T5 与检查函数，跑分后汇总 `score/avg_cost_usd/avg_duration_ms`；`POST/GET /api/evals`（管理员）落库与查看；Pydantic Evals 依赖未能安装，当前用自研 runner 固化用例，后续可平滑替换。
   - 反馈与运营：`message_feedback` 表 + `POST /api/conversations/{id}/messages/{message_id}/feedback`（赞/踩 upsert），前端助手消息下赞/踩按钮；`GET /api/feedback?rating=`（管理员）查看踩的案例。
-  - 用量看板：`UsageRepository` 聚合 run 数/成功率/tokens/费用/平均耗时；`GET /api/usage/me?days=`（个人 totals/breakdown/daily/每日预算）、`GET /api/admin/overview?days=`（平台总览 + Top 用户 + 告警：成功率低于 70%、今日费用达每日预算上限）；管理员由 `ADMIN_EMAILS` 或 `users.role='admin'` 判定（`require_admin` 403）。
+  - 用量看板：`UsageRepository` 聚合 run 数/成功率/tokens/费用/平均耗时；`GET /api/usage/me?days=`（个人 totals/breakdown/daily/每日预算）、`GET /api/admin/overview?days=`（平台总览 + Top 用户 + 告警：成功率低于 70%、平台日费用达到单独配置的告警阈值）；管理员由 `ADMIN_EMAILS` 或 `users.role='admin'` 判定（`require_admin` 403）。
   - 未做：MCP 接入、团队/组织与共享、套餐/计费（超出阶段 4 范围，留待后续）。- 2026-12-19 移动端适配（方案 A：单套代码响应式 + 抽屉化）：
   - 断点：`useIsDesktop()` = `min-width: 1024px`，`useIsMobile()` = `max-width: 767px`，其余为平板区间；不维护独立移动端页面，桌面端 DOM 与交互保持不变。
   - 外壳：`AppShell` 根容器改 `flex h-dvh min-h-0 overflow-hidden`；桌面内联 `Sidebar` / `WorkspacePanel`，`<1024px` 改为左侧 `Drawer`（`86vw` 上限 `300px`）与右侧全宽 `Drawer`，切换会话或跨断点时自动关闭抽屉并清空 `selectedFileId`。
@@ -188,3 +188,6 @@
   - 触控尺寸：按钮/输入框/下拉项在移动端至少 36–40px 高（`sm:` 起回落到桌面紧凑尺寸），输入控件 `<640px` 强制 16px 字号避免 iOS 聚焦缩放；侧栏会话删除按钮在触屏常显（桌面仍悬停出现）。
   - 浮层与面板：顶栏运行历史/通知下拉在移动端改为左右贴边的全宽浮层；账号「项目/记忆/用量」面板在移动端为底部 sheet（`max-h-[92dvh]`、内容自适应、表格横向滚动）。
   - 开合动效：抽屉与桌面侧栏/工作区统一为 200–240ms 的 CSS transition（遮罩淡入淡出、面板滑入滑出、桌面内联栏宽度折叠 + 内容位移淡出），关闭先播退场动画再卸载/保持挂载；收起态 `inert` 防止焦点进入隐藏内容。
+
+- 2026-12-19 更新 D17。项目归档后保留现有会话和共享文件，恢复后可新建会话。仅归档项目允许二次确认后永久删除，有未完成任务或待审批时拒绝删除。普通会话及项目会话的删除均不清除账号记忆。
+- 2026-12-19 平台费用告警由可选的 `PLATFORM_DAILY_ALERT_USD` 独立控制，未设或为 0 时关闭。个人每日预算继续由 Harness 按用户限制。

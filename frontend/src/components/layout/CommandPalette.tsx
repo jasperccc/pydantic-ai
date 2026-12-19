@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Command, FolderKanban, MessageSquarePlus, Moon, PanelRight, Search, Sun } from 'lucide-react'
 import type { Conversation } from '@/api/types'
+import { moveSelection, paletteResults } from '@/lib/commandPalette'
 import { cn } from '@/lib/utils'
 
 type Action = {
@@ -33,15 +34,17 @@ export function CommandPalette({
   onToggleTheme: () => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
+  const activeRef = useRef<HTMLButtonElement>(null)
   const [query, setQuery] = useState('')
-  const [activeIndex, setActiveIndex] = useState(0)
+  const [selectedIndex, setActiveIndex] = useState(0)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setQuery('')
     setActiveIndex(0)
-    const frame = window.requestAnimationFrame(() => inputRef.current?.focus())
-    return () => window.cancelAnimationFrame(frame)
+    inputRef.current?.focus()
+    return () => previous?.focus({ preventScroll: true })
   }, [open])
 
   useEffect(() => {
@@ -89,29 +92,17 @@ export function CommandPalette({
     [onClose, onNew, onToggleTheme, onToggleWorkspace, theme, workspaceOpen],
   )
 
-  const normalizedQuery = query.trim().toLocaleLowerCase()
-  const filteredActions = actions.filter((action) =>
-    `${action.label} ${action.hint}`.toLocaleLowerCase().includes(normalizedQuery),
-  )
-  const filteredConversations = conversations.filter((conversation) =>
-    conversation.title.toLocaleLowerCase().includes(normalizedQuery),
-  )
+  const { commands, recent, items } = paletteResults(actions, conversations, query)
+  const activeIndex = Math.min(selectedIndex, items.length - 1)
+  const active = items[activeIndex]
 
-  const runAction = (action: Action) => {
-    action.run()
-  }
+  useLayoutEffect(() => {
+    if (open) activeRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [open, activeIndex, query])
 
-  const runActiveItem = () => {
-    const action = filteredActions[activeIndex]
-    if (action) {
-      runAction(action)
-      return
-    }
-    const conversation = filteredConversations[activeIndex - filteredActions.length]
-    if (conversation) {
-      onSelectConversation(conversation.id)
-      onClose()
-    }
+  const selectConversation = (id: string) => {
+    onSelectConversation(id)
+    onClose()
   }
 
   if (!open) return null
@@ -130,28 +121,27 @@ export function CommandPalette({
         aria-modal="true"
         aria-label="命令面板"
       >
-        <div className="flex items-center gap-2 border-b border-border px-3">
+        <div className="flex items-center gap-2 border-b border-border px-3 focus-within:border-accent">
           <Search size={16} className="shrink-0 text-text-3" aria-hidden="true" />
           <input
             ref={inputRef}
+            name="command"
+            autoComplete="off"
             value={query}
             onChange={(event) => {
               setQuery(event.target.value)
               setActiveIndex(0)
             }}
             onKeyDown={(event) => {
-              const itemCount = filteredActions.length + filteredConversations.length
-              if (event.key === 'ArrowDown' && itemCount > 0) {
+              if (event.nativeEvent.isComposing || !active) return
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault()
-                setActiveIndex((index) => (index + 1) % itemCount)
+                setActiveIndex(moveSelection(activeIndex, event.key === 'ArrowDown' ? 1 : -1, items.length))
               }
-              if (event.key === 'ArrowUp' && itemCount > 0) {
+              if (event.key === 'Enter') {
                 event.preventDefault()
-                setActiveIndex((index) => (index - 1 + itemCount) % itemCount)
-              }
-              if (event.key === 'Enter' && itemCount > 0) {
-                event.preventDefault()
-                runActiveItem()
+                if ('run' in active) active.run()
+                else selectConversation(active.id)
               }
             }}
             placeholder="搜索会话或操作…"
@@ -163,22 +153,24 @@ export function CommandPalette({
           </kbd>
         </div>
 
-        <div className="max-h-[min(60vh,520px)] overflow-y-auto p-2">
-          {filteredActions.length > 0 && (
+        <div className="max-h-[min(60vh,520px)] overflow-y-auto overscroll-contain p-2">
+          {commands.length > 0 && (
             <section aria-label="快速操作">
               <div className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-text-3">快速操作</div>
               <div className="space-y-0.5">
-                {filteredActions.map((action, index) => {
+                {commands.map((action, index) => {
                   const Icon = action.icon
                   return (
                     <button
                       key={action.id}
+                      ref={active === action ? activeRef : undefined}
                       type="button"
-                      onClick={() => runAction(action)}
-                      onMouseEnter={() => setActiveIndex(index)}
+                      onClick={action.run}
+                      onFocus={() => setActiveIndex(index)}
+                      onMouseMove={() => setActiveIndex(index)}
                       className={cn(
                         'flex w-full items-center gap-3 rounded-lg px-2.5 py-2.5 text-left transition-colors duration-150 hover:bg-surface-2 focus-visible:bg-surface-2',
-                        activeIndex === index && 'bg-surface-2',
+                        active === action && 'bg-surface-2',
                       )}
                     >
                       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface text-text-2">
@@ -196,22 +188,21 @@ export function CommandPalette({
             </section>
           )}
 
-          {filteredConversations.length > 0 && (
-            <section className={cn(filteredActions.length > 0 && 'mt-3')} aria-label="最近会话">
+          {recent.length > 0 && (
+            <section className={cn(commands.length > 0 && 'mt-3')} aria-label="最近会话">
               <div className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-text-3">最近会话</div>
               <div className="space-y-0.5">
-                {filteredConversations.slice(0, 8).map((conversation, index) => (
+                {recent.map((conversation, index) => (
                   <button
                     key={conversation.id}
+                    ref={active === conversation ? activeRef : undefined}
                     type="button"
-                    onClick={() => {
-                      onSelectConversation(conversation.id)
-                      onClose()
-                    }}
-                    onMouseEnter={() => setActiveIndex(filteredActions.length + index)}
+                    onClick={() => selectConversation(conversation.id)}
+                    onFocus={() => setActiveIndex(commands.length + index)}
+                    onMouseMove={() => setActiveIndex(commands.length + index)}
                     className={cn(
                       'flex w-full items-center gap-3 rounded-lg px-2.5 py-2.5 text-left transition-colors duration-150 hover:bg-surface-2 focus-visible:bg-surface-2',
-                      activeIndex === filteredActions.length + index && 'bg-surface-2',
+                      active === conversation && 'bg-surface-2',
                     )}
                   >
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface text-text-2">
@@ -227,8 +218,8 @@ export function CommandPalette({
             </section>
           )}
 
-          {filteredActions.length === 0 && filteredConversations.length === 0 && (
-            <div className="px-3 py-10 text-center text-[13px] text-text-3">没有找到匹配的操作或会话</div>
+          {items.length === 0 && (
+            <div role="status" className="px-3 py-10 text-center text-[13px] text-text-3">没有找到匹配的操作或会话</div>
           )}
         </div>
       </div>

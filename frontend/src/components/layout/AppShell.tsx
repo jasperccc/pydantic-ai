@@ -94,6 +94,7 @@ export function AppShell({
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
+      if (pendingDelete || panel) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         setCommandOpen(true)
@@ -101,7 +102,7 @@ export function AppShell({
     }
     window.addEventListener('keydown', handleShortcut)
     return () => window.removeEventListener('keydown', handleShortcut)
-  }, [])
+  }, [pendingDelete, panel])
 
   useEffect(() => {
     if (messagesQuery.isError) toast.error(errorMessage(messagesQuery.error, '加载会话失败'))
@@ -436,7 +437,9 @@ export function AppShell({
         title="删除这个会话？"
         description={
           pendingDelete
-            ? `「${pendingDelete.title}」的聊天记录、产物和工作区文件都会被删除，无法恢复。`
+            ? pendingDelete.project_id
+              ? `将永久删除「${pendingDelete.title}」的聊天记录。项目共享文件和账号记忆会保留。你可以在「记忆」中单独删除记忆。`
+              : `将永久删除「${pendingDelete.title}」的聊天记录、输入文件和产物。账号记忆会保留，可在「记忆」中单独删除。`
             : ''
         }
         onConfirm={confirmDelete}

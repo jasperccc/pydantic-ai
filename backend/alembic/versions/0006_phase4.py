@@ -101,7 +101,10 @@ def upgrade() -> None:
         unique=False,
     )
     op.create_index(
-        "idx_feedback_rating", "message_feedback", ["rating", "created_at"], unique=False
+        "idx_feedback_rating",
+        "message_feedback",
+        ["rating", "created_at"],
+        unique=False,
     )
 
     op.create_table(
@@ -143,6 +146,8 @@ def downgrade() -> None:
     op.drop_table("message_feedback")
     op.drop_column("runs", "prompt_version")
     op.drop_index("ix_conversations_project_id", table_name="conversations")
-    op.drop_constraint("fk_conversations_project_id", "conversations", type_="foreignkey")
+    op.drop_constraint(
+        "fk_conversations_project_id", "conversations", type_="foreignkey"
+    )
     op.drop_index("ix_projects_user_id", table_name="projects")
     op.drop_table("projects")

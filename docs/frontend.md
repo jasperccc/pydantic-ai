@@ -173,7 +173,7 @@ frontend/src/
 - 对话流已接 `/api/conversations/{id}/chat`（AI SDK v6 `useChat` + `DefaultChatTransport`），工具时间线覆盖 `shell` / `write_file` / `edit_file` 专用渲染，其余工具走 `toolRenderers.tsx` 的 `default`。
 - 审批卡片、交付物、右侧文件列表/预览（md / txt / csv / 图片 / pdf）、拖拽上传、断线重试、空/加载/失败态均已实现；`ErrorBoundary` 兜底渲染异常。
 - 会话 ID 同步到 URL `?c=`，刷新后停留在原会话。
-- 登录态：`App.tsx` 的 `AuthGate` 用 `useMe()`（`GET /api/auth/me`）判断：未登录显示 `AuthPage`，已登录显示 `AppShell`；`request` 遇到非认证接口 401 会派发 `wb:unauthorized` 事件，`AuthGate` 清空查询缓存并回到登录页；登录/注册/退出成功后 `queryClient.clear()` 避免上一个账号的数据残留；侧栏底部显示当前账号与退出按钮。
+- 登录态：`App.tsx` 的 `AuthGate` 用 `useMe()`（`GET /api/auth/me`）判断：未登录显示 `AuthPage`，已登录显示 `AppShell`；`request` 遇到非认证接口 401 会派发 `wb:unauthorized` 事件，`AuthGate` 清空查询缓存并回到登录页；登录、注册、退出或登录过期时停止会话流并清空 Chat 实例，更新 me 后移除其余查询缓存；侧栏底部显示当前账号与退出按钮。
 - 阶段 2 体验：顶栏提供模型下拉（`/api/config` 的 `models`，`PATCH /api/conversations/{id}`，切换后下一条消息生效）与暗色主题开关（`useTheme`，localStorage 持久化）；最后一条 assistant 消息下提供“重新生成”（`regenerate({ messageId })`）。
 - 单测：`cd frontend && npm test`（vitest，覆盖 `lib/`）。
 - 尚未做：消息虚拟滚动（阶段 2）、`impeccable detect` 进 CI（阶段 2）。
@@ -184,7 +184,7 @@ frontend/src/
 - **断线重连**：`chatStore.ts` 的 `DefaultChatTransport` 配 `prepareReconnectToStreamRequest` 指向 `/api/conversations/{id}/stream`；`ChatView` 在 `runState.active` 时用 `pending_user_text` 补回未落库的用户消息并 `resumeStream()`，结束后 invalidate 文件/会话/通知/运行历史。
 - **AskUser 卡片**：`AskUserCard` 渲染 `run_state.pending_question`（单选/多选/自定义回答/跳过），提交 `POST /api/conversations/{id}/answer`；`MessageItem` 跳过 `ask_user_question` 工具在时间线里的重复展示。
 - **运行历史与通知**：顶栏 `RunHistoryPanel`（状态/模型/步数/tokens/费用/耗时/检查点数，继续与分叉按钮）、`NotificationBell`（15s 轮询未读、全部已读、点击跳转会话）。
-- **阶段 4 前端**：侧栏底部新增「项目 / 记忆 / 用量」入口（`AccountPanels.tsx` 模态面板）：项目列表/创建/删除、在项目内新建会话与查看项目会话；记忆文件查看与逐条删除；用量页（近 7/30/90 天：运行次数、费用、tokens、平均耗时、按模型/提示词版本 breakdown、每日用量；管理员额外显示平台总览、Top 用户、告警与评测记录）。
+- **阶段 4 前端**：侧栏底部新增「项目 / 记忆 / 用量」入口（`AccountPanels.tsx` 模态面板）：使用中与已归档项目分开显示。使用中的项目可新建会话、归档，已归档项目可恢复或二次确认后永久删除。删除会话前按归属展示共享文件和账号记忆的保留范围；记忆文件查看与逐条删除；用量页（近 7/30/90 天：运行次数、费用、tokens、平均耗时、按模型/提示词版本 breakdown、每日用量；管理员额外显示平台总览、Top 用户、告警与评测记录）。
 - **模板与反馈**：`EmptyState` 拉取 `/api/templates` 渲染 5 个模板卡片，点击预填提示词并提示需上传的文件（接口失败回退 3 个内置示例）；助手消息下新增赞/踩按钮调用反馈接口（本地高亮选中态）。
 - 单测：`npm test`（15 passed），`tsc --noEmit` 与 `npm run build` 通过。
 
@@ -201,7 +201,7 @@ frontend/src/
 - **登录页与账号面板**：`AuthPage` 用 `min-h-dvh`、卡片 `p-4`、输入框 44px/16px、提交按钮 44px；`AccountPanels` 移动端为底部 sheet（`items-end`、`max-h-[92dvh]`、`rounded-t-2xl`、底部安全区），表格 `min-w-[480px/520px]` 横向滚动，输入框 `h-11 text-[16px]`。
 - **验证**：`tsc --noEmit`、`npm test`（15 passed）、`npm run build` 通过；用无头 Chrome（390×844 手机、768×1024 平板、1440×900 桌面）截图核对主界面、侧栏抽屉、工作区抽屉、运行历史、账号面板、暗色主题与登录页。
 - **开合动效**：`Drawer` 改为常驻挂载的 presence 模式——用 CSS `transition` 驱动（遮罩 `opacity` 200ms，面板 `transform` 240ms `cubic-bezier(0.2,0,0,1)`），关闭时先播完退场再卸载，中途反向操作可从当前位置折返；关闭态加 `inert`/`aria-hidden`。桌面内联 `Sidebar`（260px）与 `WorkspacePanel`（380px）同样常驻挂载，外层 `width` 220ms 折叠、内层固定宽度并联动 `translate-x` ±12px + `opacity` 淡出，避免文字重排；收起后 `inert` 防 Tab 进入。`prefers-reduced-motion` 下过渡退化为瞬时。
-- **侧栏信息架构**：品牌区 →「＋ 新建任务」与「搜索会话」轻量行（透明底、hover `surface-2`、32/40px 行高）→「项目 / 记忆 / 用量」统一 icon+文字导航行 → 分隔线 → 会话列表（今天/昨天/更早，分组标题 11.5px）→ 底部仅账号区。去掉了原底部三列 tab 栏与白盒按钮。桌面端支持 ⌘K / Ctrl+K 命令面板，最近会话和常用操作集中在一个弹层中。
+- **侧栏信息架构**：品牌区 →「＋ 新建任务」与「搜索会话」轻量行（透明底、hover `surface-2`、32/40px 行高）→「项目 / 记忆 / 用量」统一 icon+文字导航行 → 分隔线 → 会话列表（今天/昨天/更早，分组标题 11.5px）→ 底部仅账号区。去掉了原底部三列 tab 栏与白盒按钮。桌面端支持 ⌘K / Ctrl+K 命令面板，最近会话和常用操作集中在一个弹层中。先搜索后展示前 8 条匹配会话，方向键与回车仅操作显示的结果。
 - **工作区聚焦**：会话存在 `outputs/` 产物时，桌面端首次加载会自动展开工作区并选中第一个产物。用户关闭预览后仍可手动切换文件。
 - **移除上传文件**：`Composer` 的输入文件标签带 `×` 按钮（移动端 28px 触控区，运行中禁用），调用 `DELETE /api/files/{id}`，成功后刷新文件列表并在 toast 中提示；若该文件正被右侧预览则同步清空选中。
 - **空状态模板区**：模板卡片按 3 列（`lg`，6 列网格每张占 2）/ 2 列（`sm`，4 列网格每张占 2）/ 单列（手机）排布，行高统一（`auto-rows-fr`）；数量为奇数时把最后一行居中（2 列时最后一张居中，3 列余 2 张时整体居中）；上传提示改为 `surface-2` 胶囊标签固定在卡片底部（`mt-auto`），图标按模板 id 精确映射；根容器改 `min-h-full` + 上下留白，内容超高时正常滚动而不是被居中裁切。`Composer` 底部安全提示加盾牌图标、`shrink-0` 防止被压缩。

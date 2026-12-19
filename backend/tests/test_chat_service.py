@@ -129,6 +129,9 @@ async def test_begin_locks_conversation_and_creates_run(env):
 
     with pytest.raises(ConversationBusy):
         await service.begin(conversation.id, USER_ID)
+    with pytest.raises(ConversationNotFound):
+        await service.begin(conversation.id, uuid.uuid4())
+    assert locks.is_locked(str(conversation.id))
     assert len(runs.started) == 1
 
 

@@ -162,6 +162,8 @@ def get_project_service(
     db: AsyncSession = Depends(get_db),
     storage: LocalStorage = Depends(get_storage),
     agents: AgentRegistry = Depends(get_agents),
+    locks: ConversationLocks = Depends(get_locks),
+    sandbox: DockerSandbox = Depends(get_sandbox),
 ) -> ProjectService:
     return ProjectService(
         db,
@@ -169,6 +171,8 @@ def get_project_service(
         conversations=ConversationRepository(db),
         storage=storage,
         agents=agents,
+        locks=locks,
+        sandbox=sandbox,
         files=FileRepository(db),
     )
 

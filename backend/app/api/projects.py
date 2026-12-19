@@ -15,10 +15,11 @@ router = APIRouter(tags=["projects"])
 
 @router.get("/projects", response_model=list[ProjectSummary])
 async def list_projects(
+    archived: bool = False,
     user: User = Depends(current_user),
     service: ProjectService = Depends(get_project_service),
 ):
-    return await service.list(user.id)
+    return await service.list(user.id, archived=archived)
 
 
 @router.post("/projects", response_model=ProjectOut, status_code=201)
@@ -38,17 +39,22 @@ async def update_project(
     service: ProjectService = Depends(get_project_service),
 ):
     return await service.update(
-        project_id, user.id, name=body.name, description=body.description
+        project_id,
+        user.id,
+        name=body.name,
+        description=body.description,
+        archived=body.archived,
     )
 
 
 @router.delete("/projects/{project_id}", status_code=204)
 async def delete_project(
     project_id: uuid.UUID,
+    confirm: bool = False,
     user: User = Depends(current_user),
     service: ProjectService = Depends(get_project_service),
 ):
-    await service.delete(project_id, user.id)
+    await service.delete(project_id, user.id, confirm=confirm)
     return Response(status_code=204)
 
 

@@ -35,13 +35,19 @@ class ConversationRepository:
         return await self._session.get(Conversation, conversation_id)
 
     async def get_for_user(
-        self, conversation_id: uuid.UUID, user_id: uuid.UUID
+        self,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+        *,
+        for_update: bool = False,
     ) -> Conversation | None:
         stmt = select(Conversation).where(
             Conversation.id == conversation_id,
             Conversation.user_id == user_id,
             Conversation.status == "active",
         )
+        if for_update:
+            stmt = stmt.with_for_update()
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def list_for_user(
@@ -55,10 +61,15 @@ class ConversationRepository:
         )
         return list((await self._session.execute(stmt)).scalars().all())
 
-    async def list_by_project(self, project_id: uuid.UUID) -> list[Conversation]:
-        stmt = select(Conversation).where(
-            Conversation.project_id == project_id, Conversation.status == "active"
-        )
+    async def list_by_project(
+        self, project_id: uuid.UUID, *, for_update: bool = False
+    ) -> list[Conversation]:
+        stmt = select(Conversation).where(Conversation.project_id == project_id)
+        if for_update:
+            # 永久删除项目时，所有会话均要脱离，并与文件写入串行。
+            stmt = stmt.order_by(Conversation.id).with_for_update()
+        else:
+            stmt = stmt.where(Conversation.status == "active")
         return list((await self._session.execute(stmt)).scalars().all())
 
     async def find_project_workspace_ref(self, project_id: uuid.UUID) -> str | None:

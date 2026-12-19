@@ -120,9 +120,15 @@ class FileService:
         self._download_ttl_seconds = download_ttl_seconds
 
     async def _get_owned_conversation(
-        self, conversation_id: uuid.UUID, user_id: uuid.UUID
+        self,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+        *,
+        for_update: bool = False,
     ):
-        conversation = await self._conversations.get_for_user(conversation_id, user_id)
+        conversation = await self._conversations.get_for_user(
+            conversation_id, user_id, for_update=for_update
+        )
         if conversation is None:
             raise ConversationNotFound()
         return conversation
@@ -134,7 +140,9 @@ class FileService:
         filename: str,
         read: Callable[[int], Awaitable[bytes]],
     ) -> FileRecord:
-        conversation = await self._get_owned_conversation(conversation_id, user_id)
+        conversation = await self._get_owned_conversation(
+            conversation_id, user_id, for_update=True
+        )
         original = sanitize_filename(filename or "file")
         ensure_allowed(original)
         data = await _read_limited(read, settings.max_upload_mb)
@@ -192,12 +200,18 @@ class FileService:
         if row is None:
             raise FileNotFound()
         conversation = await self._conversations.get_for_user(
-            row.conversation_id, user_id
+            row.conversation_id, user_id, for_update=True
         )
         if conversation is None:
             raise FileNotFound()
         if row.kind != "input":
             raise InvalidFile("只能删除上传的输入文件")
+        # 等待会话锁期间，项目或原输入可能已删除，不能按旧路径误删同名新文件。
+        inputs = await self._files.list_by_conversation(
+            row.conversation_id, kind="input"
+        )
+        if not any(item.id == file_id for item in inputs):
+            raise FileNotFound()
         self._storage.delete_input(
             workspace_key(str(row.conversation_id), conversation.project_id), row.path
         )
@@ -215,10 +229,13 @@ class FileService:
         )
         if conversation is None:
             raise FileNotFound()
-        data = self._storage.read(
-            workspace_key(str(row.conversation_id), conversation.project_id), row.path
-        )
-        return row, data
+        return row, self._read_workspace_file(row, conversation.project_id)
+
+    def _read_workspace_file(
+        self, row: FileRecord, project_id: uuid.UUID | None
+    ) -> bytes:
+        key = workspace_key(row.conversation_id, project_id)
+        return self._storage.read(key, row.path)
 
     async def build_outputs_zip(
         self, conversation_id: uuid.UUID, user_id: uuid.UUID
@@ -266,5 +283,7 @@ class FileService:
         row = await self._files.get(file_id)
         if row is None:
             raise FileNotFound()
-        data = self._storage.read(str(row.conversation_id), row.path)
-        return row, data
+        conversation = await self._conversations.get(row.conversation_id)
+        if conversation is None or conversation.status != "active":
+            raise FileNotFound()
+        return row, self._read_workspace_file(row, conversation.project_id)

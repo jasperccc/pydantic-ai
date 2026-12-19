@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Conversation, FileRecord
@@ -57,6 +57,11 @@ class FileRepository:
             .order_by(FileRecord.kind, FileRecord.path)
         )
         return list((await self._session.execute(stmt)).scalars().all())
+
+    async def delete_for_conversations(self, conversation_ids: list[uuid.UUID]) -> None:
+        await self._session.execute(
+            delete(FileRecord).where(FileRecord.conversation_id.in_(conversation_ids))
+        )
 
     async def delete(self, record: FileRecord) -> None:
         await self._session.delete(record)

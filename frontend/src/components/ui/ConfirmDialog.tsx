@@ -33,6 +33,7 @@ export function ConfirmDialog({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
+        e.stopPropagation()
         onCancelRef.current()
         return
       }
@@ -51,9 +52,9 @@ export function ConfirmDialog({
         head.focus()
       }
     }
-    window.addEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
     return () => {
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
       previous?.focus?.()
     }
   }, [open])
@@ -73,7 +74,7 @@ export function ConfirmDialog({
         className="relative w-full max-w-[360px] rounded-2xl border border-border bg-bg p-5 shadow-[0_12px_40px_rgba(0,0,0,0.12)]"
       >
         <h2 className="text-[15px] font-medium">{title}</h2>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-text-2">{description}</p>
+        <p className="mt-1.5 break-words text-[13px] leading-relaxed text-text-2">{description}</p>
         <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button variant="secondary" className="w-full sm:w-auto" onClick={onCancel}>
             取消

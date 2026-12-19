@@ -777,7 +777,7 @@ postgres 健康检查通过 → `sandbox` 服务构建完镜像并退出 → bac
 
 ## 17. 质量与规模化（阶段 4）
 
-- **项目制工作区**：`projects` 表（id/user_id/name/description/时间）与 `conversations.project_id`（FK SET NULL，迁移 0006）；`utils/workspace.py::workspace_key(conversation_id, project_id)` 决定工作区目录与沙箱挂载键，`ProjectService` 负责项目 CRUD、共享目录创建/删除；`ConversationService.create(user_id, project_id)` 校验归属；`FileService` 上传/读取/打包与 `reconcile_outputs` 均按工作区键落盘；同项目会话复用容器（`ConversationRepository.find_project_workspace_ref`）。
+- **项目制工作区**：`projects` 表（id/user_id/name/description/时间）与 `conversations.project_id`（FK SET NULL，迁移 0006）；`utils/workspace.py::workspace_key(conversation_id, project_id)` 决定工作区目录与沙箱挂载键，`ProjectService` 负责项目 CRUD、共享目录创建/删除及归档。默认列出使用中的项目，`GET /api/projects?archived=true` 查看归档，`PATCH /api/projects/{id}` 传 `archived` 切换状态，永久删除需 `DELETE /api/projects/{id}?confirm=true`；`ConversationService.create(user_id, project_id)` 校验归属；`FileService` 上传/读取（含签名链接）/打包与 `reconcile_outputs` 均按工作区键落盘；同项目会话复用容器（`ConversationRepository.find_project_workspace_ref`）。
 - **任务模板**：`services/templates.py` 5 个模板（数据分析报告、调研报告、表格清洗、写个小工具、文件整理），`GET /api/templates` 返回。
 - **记忆**：`PostgresMemoryStore(pool, table="agent_memory")` + `Memory(namespace=user_id, heading="用户记忆", max_tokens=1500)`；`MemoryService` 提供列表/删除（校验 `user_id/` 前缀，`DELETE /api/memory?path=`）。
 - **提示词版本与灰度**：`agents/prompts.py::PROMPT_VERSIONS`、`resolve_prompt(user_id)`；`runs.prompt_version` 记录实际版本；`PROMPT_VERSION`、`PROMPT_CANARY_VERSION`、`PROMPT_CANARY_PERCENT`。

@@ -11,8 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.registry import AgentRegistry
 from app.core.config import settings
 from app.core.exceptions import (
+    AppError,
     CheckpointNotFound,
     ConversationNotFound,
+    ErrorCode,
     ProjectNotFound,
     UnsupportedModel,
 )
@@ -69,12 +71,18 @@ class ConversationService:
         conversation_id = uuid.uuid4()
         if project_id is not None:
             project = (
-                await self._projects.get_for_user(project_id, user_id)
+                await self._projects.get_for_user(project_id, user_id, for_update=True)
                 if self._projects is not None
                 else None
             )
             if project is None:
                 raise ProjectNotFound()
+            if project.archived:
+                raise AppError(
+                    ErrorCode.PROJECT_ARCHIVED,
+                    "请先恢复已归档的项目，再新建会话",
+                    409,
+                )
             # 加入项目的会话共享项目工作区目录（由 ProjectService 创建时已建好）
             self._storage.ensure_workspace(str(project_id))
         else:

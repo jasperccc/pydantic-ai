@@ -171,16 +171,31 @@ async def test_build_outputs_zip(env):
 
 
 @pytest.mark.asyncio
-async def test_signed_download_url_round_trip_and_expiry(env):
+@pytest.mark.parametrize("shared", [False, True], ids=["conversation", "project"])
+@pytest.mark.parametrize("kind", ["input", "output"])
+async def test_signed_download_url_round_trip_and_expiry(env, shared, kind):
     from datetime import UTC, datetime, timedelta
     from urllib.parse import parse_qs, urlparse
 
     from app.core.exceptions import DownloadLinkInvalid
 
-    _, _, _, conversation, service = env
-    row = await service.save_upload(
-        conversation.id, USER_ID, "a.csv", make_reader(b"a,b\n1,2\n")
-    )
+    db, files, storage, conversation, service = env
+    if shared:
+        conversation.project_id = uuid.uuid4()
+    key = str(conversation.project_id or conversation.id)
+    storage.ensure_workspace(key)
+    content = b"a,b\n1,2\n"
+    if kind == "input":
+        row = await service.save_upload(
+            conversation.id, USER_ID, "a.csv", make_reader(content)
+        )
+    else:
+        (storage.workspace_path(key) / "outputs" / "a.csv").write_bytes(content)
+        (row,) = await reconcile_outputs(
+            db, files, storage, conversation.id, workspace_key=key
+        )
+    with pytest.raises(FileNotFound):
+        await service.create_download_url(row.id, uuid.uuid4())
     now = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
     signed = await service.create_download_url(row.id, USER_ID, now=now)
     parsed = urlparse(signed.url)
@@ -192,8 +207,9 @@ async def test_signed_download_url_round_trip_and_expiry(env):
     assert parsed.path == f"/api/downloads/{row.id}"
 
     record, data = await service.read_signed(row.id, expires, sig, now=now)
-    assert data == b"a,b\n1,2\n"
+    assert data == content
     assert record.filename == "a.csv"
+    assert (record, data) == await service.read_owned(row.id, USER_ID)
 
     # 过期、签名被改都拒绝
     with pytest.raises(DownloadLinkInvalid):
@@ -202,6 +218,14 @@ async def test_signed_download_url_round_trip_and_expiry(env):
         )
     with pytest.raises(DownloadLinkInvalid):
         await service.read_signed(row.id, expires, "0" * 64, now=now)
+
+    conversation.status = "archived"
+    with pytest.raises(FileNotFound):
+        await service.read_signed(row.id, expires, sig, now=now)
+    conversation.status = "active"
+    await files.delete(row)
+    with pytest.raises(FileNotFound):
+        await service.read_signed(row.id, expires, sig, now=now)
 
 
 @pytest.mark.asyncio
@@ -230,6 +254,25 @@ async def test_delete_input_removes_row_and_file(env):
     assert await files.get(row.id) is None
     assert not target.exists()
     assert db.commits >= 2
+
+
+@pytest.mark.asyncio
+async def test_delete_input_rechecks_file_after_lock(env, monkeypatch):
+    _, files, storage, conversation, service = env
+    row = await service.save_upload(
+        conversation.id, USER_ID, "a.csv", make_reader(b"before")
+    )
+
+    async def get_stale_file(file_id):
+        # 在读取文件记录和取得会话锁之间，旧记录被移除，路径被新文件复用。
+        await files.delete(row)
+        storage.save_input(str(conversation.id), row.filename, b"after")
+        return row
+
+    monkeypatch.setattr(files, "get", get_stale_file)
+    with pytest.raises(FileNotFound):
+        await service.delete_input(row.id, USER_ID)
+    assert storage.read(str(conversation.id), row.path) == b"after"
 
 
 @pytest.mark.asyncio

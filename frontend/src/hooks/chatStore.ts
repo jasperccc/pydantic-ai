@@ -8,15 +8,13 @@ import {
 import { chatFetch } from '@/api/client'
 import { chatUrl, streamUrl } from '@/api/conversations'
 import { queryKeys } from '@/queries/keys'
-import { registerChatStopper, unregisterChatStopper } from './chatRegistry'
+import { chats } from './chatRegistry'
 
 /**
  * 每个会话一份对话状态，放在模块级 Map 里而不是组件内：
  * 切换会话时 ChatView 会卸载，如果状态跟着组件销毁，useChat 的清理会 abort 掉正在进行的流，
  * 服务端会把这当成“停止生成”取消 run。存在这里后切走只是退订，流继续消费，回来还能接着看。
  */
-const chats = new Map<string, Chat<UIMessage>>()
-
 export function hasChat(conversationId: string): boolean {
   return chats.has(conversationId)
 }
@@ -39,6 +37,7 @@ export function getOrCreateChat(
     }),
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     onFinish: () => {
+      if (chats.get(conversationId) !== chat) return
       void queryClient.invalidateQueries({ queryKey: queryKeys.conversations })
       void queryClient.invalidateQueries({ queryKey: queryKeys.conversation(conversationId) })
       void queryClient.invalidateQueries({ queryKey: queryKeys.files(conversationId) })
@@ -49,9 +48,6 @@ export function getOrCreateChat(
     },
   })
   chats.set(conversationId, chat)
-  registerChatStopper(conversationId, () => {
-    void chat.stop()
-  })
   return chat
 }
 
@@ -60,6 +56,5 @@ export function dropChat(conversationId: string) {
   const chat = chats.get(conversationId)
   if (!chat) return
   chats.delete(conversationId)
-  unregisterChatStopper(conversationId)
   void chat.stop()
 }

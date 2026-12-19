@@ -142,6 +142,7 @@ export interface NotificationList {
 }
 
 export interface Project {
+  archived: boolean
   id: string
   name: string
   description: string | null

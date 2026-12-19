@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { authApi } from '@/api/auth'
 import type { User } from '@/api/types'
-import { stopAllChats } from '@/hooks/chatRegistry'
+import { dropAllChats } from '@/hooks/chatRegistry'
 import { queryKeys } from './keys'
 
 /**
@@ -11,7 +11,7 @@ import { queryKeys } from './keys'
  * 之后 setQueryData 建的是新 query，旧 observer 收不到通知，界面会停在原页面直到刷新。
  */
 export function resetSessionCache(queryClient: QueryClient, user: User | null) {
-  stopAllChats()
+  dropAllChats()
   queryClient.setQueryData<User | null>(queryKeys.me, user)
   const meHash = queryClient.defaultQueryOptions({ queryKey: queryKeys.me }).queryHash
   queryClient.removeQueries({ predicate: (query) => query.queryHash !== meHash })
