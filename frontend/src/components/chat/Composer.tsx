@@ -60,7 +60,10 @@ export function Composer({
   const options = models.includes(model) ? models : [model, ...models]
 
   return (
-    <div className="mx-auto w-full max-w-[760px] px-6 pb-5">
+    <div
+      className="mx-auto w-full max-w-[760px] px-3 pb-3 sm:px-6 sm:pb-5"
+      style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+    >
       {inputFiles.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1.5">
           {inputFiles.map((f) => (
@@ -76,7 +79,7 @@ export function Composer({
         </div>
       )}
 
-      <div className="rounded-2xl border border-border bg-bg px-4 pb-2.5 pt-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] duration-150 focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--accent-soft)]">
+      <div className="rounded-2xl border border-border bg-bg px-3 pb-2.5 pt-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] duration-150 focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--accent-soft)] sm:px-4">
         <textarea
           ref={taRef}
           rows={1}
@@ -90,7 +93,7 @@ export function Composer({
           }}
           placeholder="描述你的任务，或先上传文件…"
           aria-label="输入消息"
-          className="max-h-[160px] min-h-[24px] w-full resize-none bg-transparent text-[14px] leading-6 text-text outline-none placeholder:text-text-3"
+          className="max-h-[160px] min-h-[24px] w-full resize-none bg-transparent text-[16px] leading-6 text-text outline-none placeholder:text-text-3 sm:text-[14px]"
         />
         <div className="mt-2 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1">
@@ -111,7 +114,7 @@ export function Composer({
               disabled={uploading || busy}
               aria-label="上传文件"
               title={config ? `上传文件（单个 ≤ ${config.max_upload_mb}MB）` : '上传文件'}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text disabled:opacity-40"
+              className="flex h-10 w-10 items-center justify-center rounded-lg text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text disabled:opacity-40 sm:h-8 sm:w-8"
             >
               {uploading ? <Spinner size={16} /> : <Paperclip size={16} />}
             </button>
@@ -120,16 +123,20 @@ export function Composer({
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex min-w-0 shrink-0 items-center gap-1.5">
             <Select value={model} onValueChange={onChangeModel} disabled={modelUpdating || options.length <= 1}>
-              <SelectTrigger aria-label="选择模型" title="选择模型" className="h-8 max-w-[190px] font-mono">
+              <SelectTrigger
+                aria-label="选择模型"
+                title="选择模型"
+                className="h-10 max-w-[152px] whitespace-nowrap font-mono sm:h-8 sm:max-w-[190px]"
+              >
                 {modelUpdating ? (
-                  <span className="flex items-center gap-1.5">
+                  <span className="flex items-center gap-1.5 truncate">
                     <Spinner size={12} />
                     {modelLabel(model)}
                   </span>
                 ) : (
-                  <SelectValue />
+                  <SelectValue className="truncate" />
                 )}
               </SelectTrigger>
               <SelectContent>
@@ -146,7 +153,7 @@ export function Composer({
                 type="button"
                 onClick={onStop}
                 aria-label="停止生成"
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-bg text-text transition-colors duration-150 hover:bg-surface-2"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-bg text-text transition-colors duration-150 hover:bg-surface-2 sm:h-8 sm:w-8"
               >
                 <Square size={12} className="fill-current" />
               </button>
@@ -156,7 +163,7 @@ export function Composer({
                 onClick={onSubmit}
                 disabled={!canSend}
                 aria-label="发送"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-text text-bg transition-opacity duration-150 hover:opacity-90 disabled:opacity-25"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-text text-bg transition-opacity duration-150 hover:opacity-90 disabled:opacity-25 sm:h-8 sm:w-8"
               >
                 <ArrowUp size={16} />
               </button>
@@ -164,7 +171,7 @@ export function Composer({
           </div>
         </div>
       </div>
-      <p className="mt-2 text-center text-[12px] text-text-3">
+      <p className="mt-1.5 hidden text-center text-[11.5px] text-text-3 sm:mt-2 sm:block sm:text-[12px]">
         Agent 会实际读写工作区文件并执行命令；危险操作会先请你确认。
       </p>
     </div>

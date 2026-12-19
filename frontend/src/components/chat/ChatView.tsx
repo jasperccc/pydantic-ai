@@ -304,7 +304,7 @@ export function ChatView({
       }}
       onDrop={onDrop}
     >
-      <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {messages.length === 0 && !busy ? (
           <EmptyState
             onPick={(prompt: string, template?: TaskTemplate) => {
@@ -319,7 +319,7 @@ export function ChatView({
             }}
           />
         ) : (
-          <div className="mx-auto w-full max-w-[760px] px-6 pb-4 pt-8">
+          <div className="mx-auto w-full max-w-[760px] px-3 pb-4 pt-4 sm:px-6 sm:pt-8">
             <MessageList
               messages={messages}
               busy={busy}
@@ -342,15 +342,15 @@ export function ChatView({
               onReloadConversation={() => void reload()}
             />
             {failedRun && !error && (
-              <div className="mb-5 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-[13px] text-text-2">
+              <div className="mb-5 flex flex-col gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-[13px] text-text-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-3">
                 <span className="min-w-0 flex-1">{runErrorText(failedRun)}</span>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                   {hasCheckpoint && (
                     <button
                       type="button"
                       disabled={resuming}
                       onClick={() => void handleResume()}
-                      className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-2 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text disabled:opacity-50 sm:py-1"
                     >
                       <Play size={12} />
                       {resuming ? '继续中…' : '从检查点继续'}
@@ -359,7 +359,7 @@ export function ChatView({
                   <button
                     type="button"
                     onClick={handleRetry}
-                    className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text"
+                    className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-2 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text sm:py-1"
                   >
                     <RotateCcw size={12} />
                     {sandboxFailed ? '在新沙箱重试' : '重试'}
@@ -377,7 +377,7 @@ export function ChatView({
       )}
 
       {serverActive && runState && (
-        <div className="mx-auto flex w-full max-w-[760px] items-center gap-2 px-6 pb-1.5 text-[12px] text-text-3">
+        <div className="mx-auto flex w-full max-w-[760px] items-center gap-2 px-3 pb-1.5 text-[12px] text-text-3 sm:px-6">
           <Spinner size={12} />
           <span>{runStatusText(runState)}</span>
           {!localBusy && <span>· 已重新连接后台任务</span>}
@@ -388,7 +388,7 @@ export function ChatView({
         <button
           type="button"
           onClick={pinToBottom}
-          className="absolute bottom-[132px] left-1/2 z-10 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-bg px-3 text-[12px] text-text-2 shadow-[0_2px_8px_rgba(0,0,0,0.06)] transition-colors duration-150 hover:bg-surface-2 hover:text-text"
+          className="absolute bottom-[168px] left-1/2 z-10 flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-bg px-3 text-[12px] text-text-2 shadow-[0_2px_8px_rgba(0,0,0,0.06)] transition-colors duration-150 hover:bg-surface-2 hover:text-text sm:bottom-[132px] sm:h-8"
         >
           <ArrowDown size={13} />
           回到底部
@@ -414,7 +414,7 @@ export function ChatView({
 
       {dragOver && (
         <div
-          className="absolute inset-0 z-20 m-3 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-accent-soft/80"
+          className="absolute inset-0 z-20 m-2 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-accent-soft/80 sm:m-3"
           onDragLeave={(e) => {
             if (hasLeftElement(e)) setDragOver(false)
           }}

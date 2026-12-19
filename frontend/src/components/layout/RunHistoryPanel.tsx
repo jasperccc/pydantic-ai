@@ -127,7 +127,7 @@ export function RunHistoryPanel({
       </IconButton>
 
       {open && (
-        <div className="absolute right-0 top-10 z-40 w-[380px] overflow-hidden rounded-xl border border-border bg-bg shadow-[0_8px_30px_rgba(0,0,0,0.12)]">
+        <div className="fixed left-2 right-2 top-[calc(3.25rem+env(safe-area-inset-top))] z-40 overflow-hidden rounded-xl border border-border bg-bg shadow-[0_8px_30px_rgba(0,0,0,0.12)] sm:absolute sm:left-auto sm:right-0 sm:top-10 sm:w-[380px]">
           <div className="flex items-center justify-between border-b border-border px-3 py-2">
             <span className="text-[13px] font-medium text-text">运行历史</span>
             <span className="text-[12px] text-text-3">共 {runs.length} 次</span>
@@ -140,7 +140,7 @@ export function RunHistoryPanel({
           ) : runs.length === 0 ? (
             <div className="px-3 py-8 text-center text-[12.5px] text-text-3">还没有运行记录</div>
           ) : (
-            <ul className="max-h-[420px] divide-y divide-border overflow-y-auto">
+            <ul className="max-h-[60dvh] divide-y divide-border overflow-y-auto sm:max-h-[420px]">
               {runs.map((run) => {
                 const tokens = run.input_tokens + run.output_tokens
                 const checkpoints = run.checkpoints.length
@@ -178,7 +178,7 @@ export function RunHistoryPanel({
                           disabled={working || active}
                           title={active ? '当前会话有任务在运行，稍后再继续' : undefined}
                           onClick={() => void handleResume(run)}
-                          className="inline-flex items-center gap-1 rounded-md border border-border bg-bg px-2 py-1 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-md border border-border bg-bg px-2.5 py-2 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text disabled:opacity-40 sm:py-1"
                         >
                           {working ? <Spinner size={11} /> : run.status === 'failed' ? <RotateCcw size={12} /> : <Play size={12} />}
                           从检查点继续
@@ -187,7 +187,7 @@ export function RunHistoryPanel({
                           type="button"
                           disabled={working}
                           onClick={() => void handleFork(run)}
-                          className="inline-flex items-center gap-1 rounded-md border border-border bg-bg px-2 py-1 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-md border border-border bg-bg px-2.5 py-2 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text disabled:opacity-40 sm:py-1"
                         >
                           <GitBranch size={12} />
                           分叉为新会话

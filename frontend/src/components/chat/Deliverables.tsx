@@ -37,7 +37,7 @@ export function Deliverables({
                   toast.error(errorMessage(e, '下载失败')),
                 )
               }}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text sm:h-7 sm:w-7"
             >
               <Download size={14} />
             </button>

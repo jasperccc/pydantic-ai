@@ -47,13 +47,15 @@ export function EmptyState({
   const templates = data && data.length > 0 ? data : FALLBACK
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-[760px] flex-col items-center justify-center px-6 pb-10">
-      <Logo size={40} />
-      <h1 className="mt-4 text-[20px] font-medium tracking-[-0.01em]">今天想做点什么？</h1>
-      <p className="mt-1.5 max-w-[460px] text-center text-[14px] text-text-2">
+    <div className="mx-auto flex h-full w-full max-w-[760px] flex-col items-center justify-center px-4 pb-6 sm:px-6 sm:pb-10">
+      <Logo size={36} />
+      <h1 className="mt-3 text-[19px] font-medium tracking-[-0.01em] sm:mt-4 sm:text-[20px]">
+        今天想做点什么？
+      </h1>
+      <p className="mt-1.5 max-w-[460px] text-center text-[13.5px] text-text-2 sm:text-[14px]">
         选一个模板快速开始，或直接描述任务。Agent 会在工作区里动手完成，并把产物放到右侧。
       </p>
-      <div className="mt-7 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className="mt-5 grid w-full grid-cols-1 gap-2.5 sm:mt-7 sm:grid-cols-2 sm:gap-3">
         {templates.map((template, index) => {
           const Icon = ICONS[index % ICONS.length]
           return (
@@ -61,7 +63,7 @@ export function EmptyState({
               key={template.id}
               type="button"
               onClick={() => onPick(template.prompt, template)}
-              className="rounded-xl border border-border bg-bg p-3.5 text-left transition-colors duration-150 hover:bg-surface"
+              className="rounded-xl border border-border bg-bg p-3 text-left transition-colors duration-150 hover:bg-surface sm:p-3.5"
             >
               <div className="flex items-center gap-2">
                 <Icon size={16} className="shrink-0 text-text-2" />

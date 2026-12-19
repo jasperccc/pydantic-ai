@@ -26,14 +26,14 @@ function TextPreview({ file }: { file: FileItem }) {
   const ext = fileExt(file.filename)
   if (ext === 'md') {
     return (
-      <div className="p-4">
+      <div className="p-3 sm:p-4">
         <Markdown>{text}</Markdown>
       </div>
     )
   }
   if (ext === 'csv') return <CsvTable text={text} />
   return (
-    <pre className="whitespace-pre-wrap break-words p-4 font-mono text-[12.5px] leading-relaxed text-text">
+    <pre className="overflow-x-auto whitespace-pre-wrap break-words p-3 font-mono text-[12px] leading-relaxed text-text sm:p-4 sm:text-[12.5px]">
       {text}
     </pre>
   )
@@ -54,7 +54,7 @@ function BlobPreview({ file, kind }: { file: FileItem; kind: 'image' | 'pdf' }) 
   }
   if (kind === 'image') {
     return (
-      <div className="p-4">
+      <div className="p-3 sm:p-4">
         <img src={url} alt={file.filename} className="max-w-full rounded-lg border border-border" />
       </div>
     )
@@ -63,7 +63,7 @@ function BlobPreview({ file, kind }: { file: FileItem; kind: 'image' | 'pdf' }) 
     <iframe
       src={url}
       title={file.filename}
-      className="h-[60vh] w-full rounded-lg border border-border bg-bg"
+      className="h-[70dvh] w-full rounded-lg border border-border bg-bg sm:h-[60vh]"
     />
   )
 }

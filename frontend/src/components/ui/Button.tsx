@@ -12,8 +12,8 @@ const VARIANTS: Record<Variant, string> = {
 }
 
 const SIZES: Record<Size, string> = {
-  sm: 'h-7 px-2.5 text-[12px]',
-  md: 'h-8 px-3 text-[13px]',
+  sm: 'h-9 px-3 text-[12.5px] sm:h-7 sm:px-2.5 sm:text-[12px]',
+  md: 'h-10 px-3.5 text-[13.5px] sm:h-8 sm:px-3 sm:text-[13px]',
 }
 
 export function Button({

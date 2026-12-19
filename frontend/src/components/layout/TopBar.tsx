@@ -30,7 +30,10 @@ export function TopBar({
   const tokens = (usage?.input_tokens ?? 0) + (usage?.output_tokens ?? 0)
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-bg px-3">
+    <header
+      className="flex h-12 shrink-0 items-center gap-1 border-b border-border bg-bg px-2 sm:gap-2 sm:px-3"
+      style={{ paddingTop: 'env(safe-area-inset-top)' }}
+    >
       {!sidebarOpen && (
         <IconButton label="展开会话列表" onClick={onOpenSidebar}>
           <PanelLeft size={16} />
@@ -40,14 +43,22 @@ export function TopBar({
         {conversation.title}
       </h1>
       {runState?.active && (
-        <span className="hidden items-center gap-1.5 rounded-full bg-surface-2 px-2.5 py-1 text-[12px] text-text-2 sm:inline-flex">
-          <Loader2 size={12} className="animate-spin" />
-          {runState.status === 'queued'
-            ? runState.queue_position && runState.queue_position > 0
-              ? `排队中 · 第 ${runState.queue_position} 位`
-              : '排队中'
-            : '运行中'}
-        </span>
+        <>
+          <span
+            className="inline-flex items-center rounded-full bg-surface-2 px-2 py-1 text-[12px] text-text-2 sm:hidden"
+            aria-label={runState.status === 'queued' ? '排队中' : '运行中'}
+          >
+            <Loader2 size={12} className="animate-spin" />
+          </span>
+          <span className="hidden items-center gap-1.5 rounded-full bg-surface-2 px-2.5 py-1 text-[12px] text-text-2 sm:inline-flex">
+            <Loader2 size={12} className="animate-spin" />
+            {runState.status === 'queued'
+              ? runState.queue_position && runState.queue_position > 0
+                ? `排队中 · 第 ${runState.queue_position} 位`
+                : '排队中'
+              : '运行中'}
+          </span>
+        </>
       )}
       {usage && usage.runs > 0 && (
         <span className="hidden items-center gap-1.5 text-[12px] tabular-nums text-text-3 md:inline-flex">

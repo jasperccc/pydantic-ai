@@ -76,9 +76,9 @@ export function AskUserCard({
   }
 
   return (
-    <div className="mx-auto mb-3 w-full max-w-[760px] px-6">
-      <div className="rounded-xl border border-accent/30 bg-accent-soft/40 p-3.5">
-        <div className="flex items-center gap-2">
+    <div className="mx-auto mb-2 w-full max-w-[760px] px-3 sm:mb-3 sm:px-6">
+      <div className="rounded-xl border border-accent/30 bg-accent-soft/40 p-3 sm:p-3.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <MessageCircleQuestion size={16} className="shrink-0 text-accent" />
           <span className="text-[13.5px] font-medium">Agent 想请你做个选择</span>
           <span className="ml-auto text-[12px] text-text-3">回答后任务会继续</span>
@@ -101,7 +101,7 @@ export function AskUserCard({
                       aria-pressed={active}
                       onClick={() => toggle(q.header, opt.label, q.multi_select)}
                       className={cn(
-                        'rounded-lg border px-3 py-2 text-left transition-colors duration-150 disabled:opacity-60',
+                        'rounded-lg border px-3 py-2.5 text-left transition-colors duration-150 disabled:opacity-60 sm:py-2',
                         active
                           ? 'border-accent bg-accent-soft text-text'
                           : 'border-border bg-bg text-text hover:bg-surface-2',
@@ -126,7 +126,7 @@ export function AskUserCard({
                 }}
                 placeholder="也可以直接输入你的回答…"
                 aria-label={`${q.header} 自定义回答`}
-                className="mt-2 h-9 w-full rounded-lg border border-border bg-bg px-3 text-[13px] text-text outline-none transition-colors duration-150 placeholder:text-text-3 focus:border-accent"
+                className="mt-2 h-10 w-full rounded-lg border border-border bg-bg px-3 text-[16px] text-text outline-none transition-colors duration-150 placeholder:text-text-3 focus:border-accent sm:h-9 sm:text-[13px]"
               />
             </div>
           ))}
@@ -134,10 +134,11 @@ export function AskUserCard({
 
         {error && <div className="mt-2 text-[12px] text-danger">{error}</div>}
 
-        <div className="mt-3 flex items-center justify-end gap-2">
+        <div className="mt-3 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
           <Button
             size="sm"
             variant="ghost"
+            className="w-full sm:w-auto"
             disabled={submitting !== null}
             onClick={() => void submit(true)}
           >
@@ -145,6 +146,7 @@ export function AskUserCard({
           </Button>
           <Button
             size="sm"
+            className="w-full sm:w-auto"
             disabled={!complete || submitting !== null}
             onClick={() => void submit(false)}
           >

@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { toast } from 'sonner'
-import { Download, File, FileImage, FileSpreadsheet, FileText, FolderOpen } from 'lucide-react'
+import { Download, File, FileImage, FileSpreadsheet, FileText, FolderOpen, X } from 'lucide-react'
 import { errorMessage } from '@/api/client'
 import { downloadUrl, outputsZipUrl } from '@/api/files'
 import type { FileItem } from '@/api/types'
@@ -27,12 +27,14 @@ export function FileList({
   tab,
   onTabChange,
   onSelectFile,
+  onClose,
 }: {
   conversationId: string
   files: FileItem[]
   tab: 'output' | 'input'
   onTabChange: (tab: 'output' | 'input') => void
   onSelectFile: (id: string) => void
+  onClose?: () => void
 }) {
   const outputs = useMemo(() => files.filter((f) => f.kind === 'output'), [files])
   const inputs = useMemo(() => files.filter((f) => f.kind === 'input'), [files])
@@ -46,7 +48,7 @@ export function FileList({
 
   return (
     <>
-      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
+      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2 sm:px-3">
         <div className="flex rounded-lg bg-surface-2 p-0.5">
           {(['output', 'input'] as const).map((t) => (
             <button
@@ -54,7 +56,7 @@ export function FileList({
               type="button"
               onClick={() => onTabChange(t)}
               className={cn(
-                'h-7 rounded-md px-3 text-[12.5px] transition-colors duration-150',
+                'h-8 rounded-md px-3 text-[12.5px] transition-colors duration-150 sm:h-7',
                 tab === t
                   ? 'bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
                   : 'text-text-2 hover:text-text',
@@ -68,10 +70,20 @@ export function FileList({
           <button
             type="button"
             onClick={handleDownloadZip}
-            className="ml-auto flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text"
+            className="ml-auto flex h-9 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text sm:h-7"
           >
             <Download size={14} />
             全部下载
+          </button>
+        )}
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭工作区"
+            className="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text sm:ml-1 sm:h-7 sm:w-7"
+          >
+            <X size={15} />
           </button>
         )}
       </div>
@@ -93,7 +105,7 @@ export function FileList({
                 <button
                   type="button"
                   onClick={() => onSelectFile(f.id)}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150 hover:bg-surface-2"
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left transition-colors duration-150 hover:bg-surface-2 sm:py-2"
                 >
                   <FileIcon name={f.filename} />
                   <span className="min-w-0 flex-1 truncate text-[13px] text-text">{f.filename}</span>

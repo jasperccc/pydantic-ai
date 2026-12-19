@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import type { Conversation, User } from '@/api/types'
 import { ApiError, errorMessage } from '@/api/client'
 import { useActiveConversation } from '@/hooks/useActiveConversation'
+import { useIsDesktop } from '@/hooks/useMediaQuery'
 import { hasChat } from '@/hooks/chatStore'
 import { useLogout } from '@/queries/useAuth'
 import { useConfig } from '@/queries/useConfig'
@@ -19,6 +20,7 @@ import { useRunState } from '@/queries/useRunState'
 import { ChatView } from '@/components/chat/ChatView'
 import { WorkspacePanel } from '@/components/workspace/WorkspacePanel'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { Drawer } from '@/components/ui/Drawer'
 import { ErrorState } from '@/components/ui/ErrorState'
 import { Spinner } from '@/components/ui/Spinner'
 import { Sidebar } from './Sidebar'
@@ -34,8 +36,11 @@ export function AppShell({
   theme: 'light' | 'dark'
   onToggleTheme: () => void
 }) {
+  const isDesktop = useIsDesktop()
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  // 右侧工作区默认收起，用户可从顶栏展开，或点击文件/产物时自动展开
+  // 移动端/平板：侧栏为左侧抽屉，默认收起
+  const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false)
+  // 右侧工作区默认收起，用户可从顶栏展开，或点击文件/产物时自动展开；非桌面端以抽屉/全屏面板呈现
   const [workspaceOpen, setWorkspaceOpen] = useState(false)
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null)
@@ -65,16 +70,28 @@ export function AppShell({
 
   useEffect(() => {
     setSelectedFileId(null)
-  }, [activeId])
+    if (!isDesktop) {
+      setWorkspaceOpen(false)
+      setSidebarDrawerOpen(false)
+    }
+  }, [activeId, isDesktop])
 
   useEffect(() => {
     if (messagesQuery.isError) toast.error(errorMessage(messagesQuery.error, '加载会话失败'))
   }, [messagesQuery.isError, messagesQuery.error])
 
+  const handleSelect = (id: string) => {
+    setActiveId(id)
+    setSidebarDrawerOpen(false)
+  }
+
   const handleNew = () => {
     if (creating) return
     createConversation(undefined, {
-      onSuccess: (created) => setActiveId(created.id),
+      onSuccess: (created) => {
+        setActiveId(created.id)
+        setSidebarDrawerOpen(false)
+      },
       onError: (e) => toast.error(errorMessage(e, '新建会话失败')),
     })
   }
@@ -140,27 +157,41 @@ export function AppShell({
   const currentModel =
     detail && pendingModel?.conversationId === detail.id ? pendingModel.model : detail?.model
 
+  const sidebarProps = {
+    conversations,
+    activeId,
+    creating,
+    user,
+    loggingOut,
+    onSelect: handleSelect,
+    onNew: handleNew,
+    onDelete: setPendingDelete,
+    onOpenPanel: (kind: PanelKind) => {
+      setSidebarDrawerOpen(false)
+      setPanel(kind)
+    },
+    onLogout: () =>
+      logout(undefined, {
+        onSuccess: () => toast.success('已退出登录'),
+        onError: (e) => toast.error(errorMessage(e, '退出登录失败')),
+      }),
+  }
+  const showSidebarInline = isDesktop && sidebarOpen
+
   return (
-    <div className="flex h-full min-h-0 bg-bg text-text">
-      {sidebarOpen && (
-        <Sidebar
-          conversations={conversations}
-          activeId={activeId}
-          creating={creating}
-          user={user}
-          loggingOut={loggingOut}
-          onSelect={setActiveId}
-          onNew={handleNew}
-          onDelete={setPendingDelete}
-          onCollapse={() => setSidebarOpen(false)}
-          onOpenPanel={setPanel}
-          onLogout={() =>
-            logout(undefined, {
-              onSuccess: () => toast.success('已退出登录'),
-              onError: (e) => toast.error(errorMessage(e, '退出登录失败')),
-            })
-          }
-        />
+    <div className="flex h-dvh min-h-0 w-full overflow-hidden bg-bg text-text">
+      {showSidebarInline && (
+        <Sidebar {...sidebarProps} onCollapse={() => setSidebarOpen(false)} />
+      )}
+      {!isDesktop && (
+        <Drawer
+          open={sidebarDrawerOpen}
+          onClose={() => setSidebarDrawerOpen(false)}
+          side="left"
+          label="会话列表"
+        >
+          <Sidebar {...sidebarProps} embedded onCollapse={() => setSidebarDrawerOpen(false)} />
+        </Drawer>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -169,19 +200,21 @@ export function AppShell({
             conversation={detail}
             theme={theme}
             onToggleTheme={onToggleTheme}
-            sidebarOpen={sidebarOpen}
+            sidebarOpen={showSidebarInline}
             runState={runStateQuery.data}
             workspaceOpen={workspaceOpen}
-            onOpenSidebar={() => setSidebarOpen(true)}
+            onOpenSidebar={() =>
+              isDesktop ? setSidebarOpen(true) : setSidebarDrawerOpen(true)
+            }
             onToggleWorkspace={() => setWorkspaceOpen((v) => !v)}
-            onOpenConversation={setActiveId}
+            onOpenConversation={handleSelect}
           />
         ) : (
           <div className="h-12 shrink-0 border-b border-border" />
         )}
 
         <div className="flex min-h-0 flex-1">
-          <main className="min-w-0 flex-1">
+          <main className="min-h-0 min-w-0 flex-1">
             {detail && (messages !== null || storedChat) ? (
               <ChatView
                 key={detail.id}
@@ -231,7 +264,7 @@ export function AppShell({
             )}
           </main>
 
-          {workspaceOpen && detail && (
+          {isDesktop && workspaceOpen && detail && (
             <WorkspacePanel
               key={detail.id}
               conversationId={detail.id}
@@ -239,6 +272,24 @@ export function AppShell({
               selectedFileId={selectedFileId}
               onSelectFile={setSelectedFileId}
             />
+          )}
+          {!isDesktop && detail && (
+            <Drawer
+              open={workspaceOpen}
+              onClose={() => setWorkspaceOpen(false)}
+              side="right"
+              label="工作区文件与产物"
+            >
+              <WorkspacePanel
+                key={detail.id}
+                conversationId={detail.id}
+                files={files}
+                selectedFileId={selectedFileId}
+                onSelectFile={setSelectedFileId}
+                onClose={() => setWorkspaceOpen(false)}
+                embedded
+              />
+            </Drawer>
           )}
         </div>
       </div>

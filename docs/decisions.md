@@ -181,4 +181,9 @@
   - 评测回归：`scripts/eval_suite.py` 复用 `scripts/acceptance.py` 的 T1–T5 与检查函数，跑分后汇总 `score/avg_cost_usd/avg_duration_ms`；`POST/GET /api/evals`（管理员）落库与查看；Pydantic Evals 依赖未能安装，当前用自研 runner 固化用例，后续可平滑替换。
   - 反馈与运营：`message_feedback` 表 + `POST /api/conversations/{id}/messages/{message_id}/feedback`（赞/踩 upsert），前端助手消息下赞/踩按钮；`GET /api/feedback?rating=`（管理员）查看踩的案例。
   - 用量看板：`UsageRepository` 聚合 run 数/成功率/tokens/费用/平均耗时；`GET /api/usage/me?days=`（个人 totals/breakdown/daily/每日预算）、`GET /api/admin/overview?days=`（平台总览 + Top 用户 + 告警：成功率低于 70%、今日费用达每日预算上限）；管理员由 `ADMIN_EMAILS` 或 `users.role='admin'` 判定（`require_admin` 403）。
-  - 未做：MCP 接入、团队/组织与共享、套餐/计费（超出阶段 4 范围，留待后续）。
+  - 未做：MCP 接入、团队/组织与共享、套餐/计费（超出阶段 4 范围，留待后续）。- 2026-12-19 移动端适配（方案 A：单套代码响应式 + 抽屉化）：
+  - 断点：`useIsDesktop()` = `min-width: 1024px`，`useIsMobile()` = `max-width: 767px`，其余为平板区间；不维护独立移动端页面，桌面端 DOM 与交互保持不变。
+  - 外壳：`AppShell` 根容器改 `flex h-dvh min-h-0 overflow-hidden`；桌面内联 `Sidebar` / `WorkspacePanel`，`<1024px` 改为左侧 `Drawer`（`86vw` 上限 `300px`）与右侧全宽 `Drawer`，切换会话或跨断点时自动关闭抽屉并清空 `selectedFileId`。
+  - 视口与安全区：`index.html` 加 `viewport-fit=cover, interactive-widget=resizes-content`；`TopBar` / `Composer` / `Sidebar` 底部 / `Drawer` 用 `env(safe-area-inset-*)` 留白；`body` 禁纵向 overscroll，滚动容器 `overscroll-contain`，`touch-action: manipulation` 去 300ms 延迟。
+  - 触控尺寸：按钮/输入框/下拉项在移动端至少 36–40px 高（`sm:` 起回落到桌面紧凑尺寸），输入控件 `<640px` 强制 16px 字号避免 iOS 聚焦缩放；侧栏会话删除按钮在触屏常显（桌面仍悬停出现）。
+  - 浮层与面板：顶栏运行历史/通知下拉在移动端改为左右贴边的全宽浮层；账号「项目/记忆/用量」面板在移动端为底部 sheet（`max-h-[92dvh]`、内容自适应、表格横向滚动）。

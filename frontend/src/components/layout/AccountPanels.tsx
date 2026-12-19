@@ -47,19 +47,24 @@ function PanelShell({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/30 sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="flex max-h-[82vh] w-full max-w-[720px] flex-col overflow-hidden rounded-2xl border border-border bg-bg shadow-xl">
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
-          <h2 className="text-[14px] font-medium">{title}</h2>
+      <div
+        className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-border bg-bg shadow-xl sm:h-auto sm:max-h-[82vh] sm:max-w-[720px] sm:rounded-2xl"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-3 sm:px-4">
+          <h2 className="min-w-0 truncate text-[14px] font-medium">{title}</h2>
           <IconButton label="关闭" onClick={onClose}>
             <X size={16} />
           </IconButton>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4">
+          {children}
+        </div>
       </div>
     </div>
   )
@@ -108,7 +113,7 @@ function ProjectsPanel({
             if (e.key === 'Enter') submit()
           }}
           placeholder="新项目名称，例如：Q4 销售分析"
-          className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-bg px-2.5 text-[13px] outline-none focus:border-accent"
+          className="h-11 min-w-0 flex-1 rounded-lg border border-border bg-bg px-2.5 text-[16px] outline-none focus:border-accent sm:h-8 sm:text-[13px]"
         />
         <Button variant="primary" disabled={!name.trim() || createProject.isPending} onClick={submit}>
           <FolderPlus size={14} />
@@ -128,7 +133,7 @@ function ProjectsPanel({
         <ul className="space-y-2">
           {projects.map((project) => (
             <li key={project.id} className="rounded-xl border border-border">
-              <div className="flex items-center gap-2 px-3 py-2.5">
+              <div className="flex items-center gap-1.5 px-3 py-2.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => setExpanded(expanded === project.id ? null : project.id)}
@@ -232,7 +237,7 @@ function MemoryPanel({ onClose }: { onClose: () => void }) {
                       onError: (e) => toast.error(errorMessage(e, '删除失败')),
                     })
                   }
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-text-3 hover:bg-surface-2 hover:text-danger"
+                  className="inline-flex items-center gap-1 rounded-md px-2.5 py-2 text-[12px] text-text-3 hover:bg-surface-2 hover:text-danger sm:py-1"
                 >
                   <Trash2 size={12} /> 删除
                 </button>
@@ -276,7 +281,7 @@ function UsagePanel({ user, onClose }: { user: User; onClose: () => void }) {
             key={d}
             type="button"
             onClick={() => setDays(d)}
-            className={`rounded-md px-2.5 py-1 text-[12px] transition-colors ${
+            className={`rounded-md px-3 py-2 text-[12px] transition-colors sm:px-2.5 sm:py-1 ${
               days === d ? 'bg-surface-2 font-medium text-text' : 'text-text-3 hover:text-text'
             }`}
           >
@@ -315,7 +320,7 @@ function UsagePanel({ user, onClose }: { user: User; onClose: () => void }) {
             <div className="mt-5">
               <h3 className="mb-2 text-[13px] font-medium">按模型 / 提示词版本</h3>
               <div className="overflow-x-auto rounded-xl border border-border">
-                <table className="w-full text-left text-[12.5px]">
+                <table className="w-full min-w-[480px] text-left text-[12.5px]">
                   <thead className="bg-surface text-text-3">
                     <tr>
                       <th className="px-3 py-2 font-normal">模型</th>
@@ -412,7 +417,7 @@ function UsagePanel({ user, onClose }: { user: User; onClose: () => void }) {
             <div className="mt-4">
               <h4 className="mb-1.5 text-[12.5px] font-medium text-text-2">评测回归记录</h4>
               <div className="overflow-x-auto rounded-xl border border-border">
-                <table className="w-full text-left text-[12.5px]">
+                <table className="w-full min-w-[520px] text-left text-[12.5px]">
                   <thead className="bg-surface text-text-3">
                     <tr>
                       <th className="px-3 py-2 font-normal">标签</th>

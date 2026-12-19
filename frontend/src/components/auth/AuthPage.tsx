@@ -11,7 +11,7 @@ import { Spinner } from '@/components/ui/Spinner'
 type Mode = 'login' | 'register'
 
 const INPUT_CLASS =
-  'h-9 w-full rounded-lg border border-border bg-bg px-3 text-[13px] text-text placeholder:text-text-3 transition-colors duration-150 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15'
+  'h-11 w-full rounded-lg border border-border bg-bg px-3 text-[16px] text-text placeholder:text-text-3 transition-colors duration-150 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15 sm:h-9 sm:text-[13px]'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -77,8 +77,11 @@ export function AuthPage({
   }
 
   return (
-    <div className="relative flex min-h-full items-center justify-center bg-surface px-6 py-10">
-      <div className="absolute right-4 top-4">
+    <div className="relative flex min-h-dvh items-center justify-center bg-surface px-4 py-8 sm:px-6 sm:py-10">
+      <div
+        className="absolute right-3 top-3 sm:right-4 sm:top-4"
+        style={{ paddingTop: 'env(safe-area-inset-top)' }}
+      >
         <IconButton
           label={theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'}
           onClick={onToggleTheme}
@@ -89,7 +92,7 @@ export function AuthPage({
       </div>
 
       <div className="w-full max-w-[380px]">
-        <div className="mb-6 flex items-center gap-2.5">
+        <div className="mb-5 flex items-center gap-2.5 sm:mb-6">
           <Logo size={36} />
           <div>
             <div className="text-[15px] font-medium tracking-[-0.01em]">{APP_NAME}</div>
@@ -97,7 +100,7 @@ export function AuthPage({
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-bg p-6">
+        <div className="rounded-xl border border-border bg-bg p-4 sm:p-6">
           <h1 className="text-[18px] font-medium tracking-[-0.01em]">
             {isRegister ? '创建账号' : '登录'}
           </h1>
@@ -148,7 +151,7 @@ export function AuthPage({
               <span className="mb-1.5 block text-[12.5px] text-text-2">密码</span>
               <div className="relative">
                 <input
-                  className={`${INPUT_CLASS} pr-10`}
+                  className={`${INPUT_CLASS} pr-11 sm:pr-10`}
                   type={showPassword ? 'text' : 'password'}
                   name="password"
                   autoComplete={isRegister ? 'new-password' : 'current-password'}
@@ -166,7 +169,7 @@ export function AuthPage({
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? '隐藏密码' : '显示密码'}
                   title={showPassword ? '隐藏密码' : '显示密码'}
-                  className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-text-2"
+                  className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-text-2 sm:right-2 sm:h-6 sm:w-6"
                 >
                   {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
                 </button>
@@ -183,7 +186,7 @@ export function AuthPage({
               </div>
             )}
 
-            <Button type="submit" variant="primary" disabled={pending} className="h-9 w-full gap-2">
+            <Button type="submit" variant="primary" disabled={pending} className="h-11 w-full gap-2 sm:h-9">
               {pending && <Spinner size={14} />}
               {isRegister ? '注册并登录' : '登录'}
             </Button>

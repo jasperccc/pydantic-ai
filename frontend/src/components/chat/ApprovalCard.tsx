@@ -83,14 +83,14 @@ export function ApprovalCard({
   const disabled = pending !== null || unavailable
 
   return (
-    <div className="my-2 rounded-xl border border-approval-border bg-approval-bg p-3.5">
+    <div className="my-2 rounded-xl border border-approval-border bg-approval-bg p-3 sm:p-3.5">
       <div className="flex items-center gap-2">
         <ShieldAlert size={16} className="shrink-0 text-warning" />
         <span className="text-[13.5px] font-medium">需要你的确认</span>
-        <span className="ml-auto font-mono text-[12px] text-text-2">{toolName}</span>
+        <span className="ml-auto truncate font-mono text-[12px] text-text-2">{toolName}</span>
       </div>
       <p className="mt-1.5 text-[12.5px] text-text-2">Agent 想执行下面的操作，确认后才会继续：</p>
-      <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-approval-border bg-bg/70 px-3 py-2 font-mono text-[12.5px] leading-relaxed text-text">
+      <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-approval-border bg-bg/70 px-3 py-2 font-mono text-[12px] leading-relaxed text-text sm:max-h-56 sm:text-[12.5px]">
         {command}
       </pre>
       {meta?.reason && (
@@ -113,26 +113,31 @@ export function ApprovalCard({
           )}
         </div>
       ) : (
-        <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
           {remaining !== null ? (
-            <span className="mr-auto text-[12px] tabular-nums text-text-3">
+            <span className="text-[12px] tabular-nums text-text-3 sm:mr-auto">
               {remaining > 0 ? `剩余 ${formatRemaining(remaining)}，超时自动拒绝` : '已超时，自动拒绝'}
             </span>
           ) : metaStatus === 'loading' ? (
-            <span className="mr-auto text-[12px] text-text-3">正在同步审批状态…</span>
+            <span className="text-[12px] text-text-3 sm:mr-auto">正在同步审批状态…</span>
           ) : null}
-          <Button disabled={disabled} onClick={() => void send({ approved: false }, 'deny')}>
+          <Button
+            disabled={disabled}
+            className="w-full sm:w-auto"
+            onClick={() => void send({ approved: false }, 'deny')}
+          >
             拒绝
           </Button>
           <Button
             disabled={disabled}
+            className="w-full sm:w-auto"
             onClick={() => void send({ approved: true, remember: true }, 'always')}
           >
             本次会话内总是允许
           </Button>
           <Button
             variant="primary"
-            className="px-3.5"
+            className="w-full px-3.5 sm:w-auto"
             disabled={disabled}
             onClick={() => void send({ approved: true }, 'approve')}
           >

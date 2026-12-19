@@ -65,7 +65,7 @@ export function NotificationBell({
       </IconButton>
 
       {open && (
-        <div className="absolute right-0 top-10 z-40 w-[320px] overflow-hidden rounded-xl border border-border bg-bg shadow-[0_8px_30px_rgba(0,0,0,0.12)]">
+        <div className="fixed left-2 right-2 top-[calc(3.25rem+env(safe-area-inset-top))] z-40 overflow-hidden rounded-xl border border-border bg-bg shadow-[0_8px_30px_rgba(0,0,0,0.12)] sm:absolute sm:left-auto sm:right-0 sm:top-10 sm:w-[320px]">
           <div className="flex items-center justify-between border-b border-border px-3 py-2">
             <span className="text-[13px] font-medium text-text">通知</span>
             <button
@@ -81,7 +81,7 @@ export function NotificationBell({
           {items.length === 0 ? (
             <div className="px-3 py-8 text-center text-[12.5px] text-text-3">暂无通知</div>
           ) : (
-            <ul className="max-h-[360px] overflow-y-auto py-1">
+            <ul className="max-h-[60dvh] overflow-y-auto py-1 sm:max-h-[360px]">
               {items.map((n) => (
                 <li key={n.id}>
                   <button
@@ -91,7 +91,7 @@ export function NotificationBell({
                       if (n.conversation_id) onOpenConversation(n.conversation_id)
                       setOpen(false)
                     }}
-                    className="flex w-full items-start gap-2 px-3 py-2 text-left transition-colors duration-150 hover:bg-surface-2"
+                    className="flex w-full items-start gap-2 px-3 py-2.5 text-left transition-colors duration-150 hover:bg-surface-2 sm:py-2"
                   >
                     <span
                       className={

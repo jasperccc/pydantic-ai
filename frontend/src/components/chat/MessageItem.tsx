@@ -41,8 +41,8 @@ export function MessageItem({
       .join('\n')
     if (!text.trim()) return null
     return (
-      <div className="animate-fade-up mb-5 flex justify-end">
-        <div className="max-w-[78%] whitespace-pre-wrap break-words rounded-xl bg-surface-2 px-3.5 py-2.5 text-[14px] leading-relaxed text-text">
+      <div className="animate-fade-up mb-4 flex justify-end sm:mb-5">
+        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl bg-surface-2 px-3.5 py-2.5 text-[14.5px] leading-relaxed text-text sm:max-w-[78%] sm:text-[14px]">
           {text}
         </div>
       </div>
@@ -71,7 +71,7 @@ export function MessageItem({
   if (segments.length === 0 && !(isLast && busy)) return null
 
   return (
-    <div className="animate-fade-up mb-7">
+    <div className="animate-fade-up mb-5 min-w-0 sm:mb-7">
       {segments.map((seg, i) => {
         if (seg.kind === 'tools') {
           return (
@@ -106,7 +106,7 @@ export function MessageItem({
             <button
               type="button"
               onClick={onRegenerate}
-              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-text-2"
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-2 text-[12px] text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-text-2 sm:px-2 sm:py-1"
             >
               <RotateCcw size={12} />
               重新生成
@@ -122,7 +122,7 @@ export function MessageItem({
                   setRating(1)
                   onFeedback(1)
                 }}
-                className={`inline-flex items-center rounded-md p-1.5 transition-colors duration-150 hover:bg-surface-2 ${
+                className={`inline-flex items-center rounded-md p-2.5 transition-colors duration-150 hover:bg-surface-2 sm:p-1.5 ${
                   rating === 1 ? 'text-accent' : 'text-text-3 hover:text-text-2'
                 }`}
               >
@@ -136,7 +136,7 @@ export function MessageItem({
                   setRating(-1)
                   onFeedback(-1)
                 }}
-                className={`inline-flex items-center rounded-md p-1.5 transition-colors duration-150 hover:bg-surface-2 ${
+                className={`inline-flex items-center rounded-md p-2.5 transition-colors duration-150 hover:bg-surface-2 sm:p-1.5 ${
                   rating === -1 ? 'text-danger' : 'text-text-3 hover:text-text-2'
                 }`}
               >

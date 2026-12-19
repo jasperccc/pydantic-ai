@@ -185,3 +185,16 @@ frontend/src/
 - **阶段 4 前端**：侧栏底部新增「项目 / 记忆 / 用量」入口（`AccountPanels.tsx` 模态面板）：项目列表/创建/删除、在项目内新建会话与查看项目会话；记忆文件查看与逐条删除；用量页（近 7/30/90 天：运行次数、费用、tokens、平均耗时、按模型/提示词版本 breakdown、每日用量；管理员额外显示平台总览、Top 用户、告警与评测记录）。
 - **模板与反馈**：`EmptyState` 拉取 `/api/templates` 渲染 5 个模板卡片，点击预填提示词并提示需上传的文件（接口失败回退 3 个内置示例）；助手消息下新增赞/踩按钮调用反馈接口（本地高亮选中态）。
 - 单测：`npm test`（15 passed），`tsc --noEmit` 与 `npm run build` 通过。
+
+## 11. 移动端适配（方案 A：单套响应式 + 抽屉化）
+
+不维护独立移动端代码，按三档断点响应式降级：`<768px` 手机、`768–1023px` 平板、`≥1024px` 桌面（`hooks/useMediaQuery.ts` 提供 `useMediaQuery` / `useIsDesktop` / `useIsMobile`）。
+
+- **外壳**：`AppShell` 根容器 `flex h-dvh min-h-0 overflow-hidden`；桌面内联侧栏与工作区，`<1024px` 改用 `ui/Drawer`（左抽屉 `86vw` 上限 `300px` 包 `Sidebar embedded`，右抽屉全宽包 `WorkspacePanel embedded`）。切换会话、进入桌面断点时自动关闭抽屉并清空选中的文件。`Drawer` 支持遮罩点击/Esc 关闭、锁定 body 滚动、`env(safe-area-inset-*)` 留白。
+- **视口与触控**：`index.html` viewport 加 `viewport-fit=cover, interactive-widget=resizes-content`；`index.css` 设 `-webkit-text-size-adjust`、`body { overscroll-behavior-y: none }`、按钮/输入 `touch-action: manipulation`，`<640px` 输入控件统一 `font-size: 16px` 防 iOS 聚焦放大；Markdown 加 `overflow-wrap: anywhere`、`pre` 限宽并缩小移动端字号。
+- **触控尺寸**：`Button`（sm 36px / md 40px）、`IconButton`（36px）、`SelectTrigger`（36px）、`SelectItem`（`py-2.5`）、`ConfirmDialog`（按钮竖排全宽）在移动端放大，`sm:` 起恢复桌面紧凑尺寸。
+- **顶栏与浮层**：`TopBar` 高 48px + 顶部安全区，移动端运行中只显示旋转图标徽标（文字徽标 `hidden sm:inline-flex`）；`RunHistoryPanel` / `NotificationBell` 下拉在移动端改为 `fixed left-2 right-2` 全宽浮层，列表 `max-h-[60dvh]`。
+- **聊天区**：`ChatView` 容器 `px-3 pt-4`、失败横幅纵向堆叠、回到底部按钮加大；`Composer` 底部安全区 `max(0.75rem, env(safe-area-inset-bottom))`、textarea 16px、上传/发送/停止 40px、模型选择器 `max-w-[152px]` 且单行截断；`MessageItem` 用户气泡 `max-w-[85%]`、重新生成/赞踩按钮加大触控区；`ApprovalCard` 按钮竖排全宽；`AskUserCard` 选项与自定义输入加大、底部按钮竖排全宽；`EmptyState` 卡片单列（`sm:` 起两列）；`Deliverables` 下载按钮 36px。
+- **工作区**：`WorkspacePanel` 头部按钮 36px、`FileList` tab 加大、`FilePreview` 移动端 `p-3` 且 iframe `70dvh`、`CsvTable` 内边距收窄；文件预览/产物在移动端由顶栏右侧按钮打开全屏抽屉。
+- **登录页与账号面板**：`AuthPage` 用 `min-h-dvh`、卡片 `p-4`、输入框 44px/16px、提交按钮 44px；`AccountPanels` 移动端为底部 sheet（`items-end`、`max-h-[92dvh]`、`rounded-t-2xl`、底部安全区），表格 `min-w-[480px/520px]` 横向滚动，输入框 `h-11 text-[16px]`。
+- **验证**：`tsc --noEmit`、`npm test`（15 passed）、`npm run build` 通过；用无头 Chrome（390×844 手机、768×1024 平板、1440×900 桌面）截图核对主界面、侧栏抽屉、工作区抽屉、运行历史、账号面板、暗色主题与登录页。

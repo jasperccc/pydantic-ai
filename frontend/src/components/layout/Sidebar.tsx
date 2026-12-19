@@ -23,6 +23,7 @@ export function Sidebar({
   onCollapse,
   onLogout,
   onOpenPanel,
+  embedded = false,
 }: {
   conversations: Conversation[]
   activeId: string | null
@@ -35,6 +36,7 @@ export function Sidebar({
   onCollapse: () => void
   onLogout: () => void
   onOpenPanel?: (kind: PanelKind) => void
+  embedded?: boolean
 }) {
   const grouped = useMemo(() => {
     const map: Record<string, Conversation[]> = { 今天: [], 昨天: [], 更早: [] }
@@ -43,14 +45,23 @@ export function Sidebar({
   }, [conversations])
 
   return (
-    <aside className="flex h-full w-[260px] shrink-0 flex-col border-r border-border bg-surface">
-      <div className="flex h-12 items-center gap-2 px-3">
+    <aside
+      className={
+        embedded
+          ? 'flex h-full min-h-0 w-full flex-col bg-surface'
+          : 'flex h-full w-[260px] shrink-0 flex-col border-r border-border bg-surface'
+      }
+    >
+      <div
+        className="flex h-12 items-center gap-2 px-3"
+        style={{ paddingTop: 'env(safe-area-inset-top)' }}
+      >
         <Logo size={24} />
         <span className="text-[14px] font-medium tracking-[-0.01em]">{APP_NAME}</span>
         <IconButton
-          label="收起会话列表"
+          label={embedded ? '关闭会话列表' : '收起会话列表'}
           onClick={onCollapse}
-          className="ml-auto h-7 w-7 rounded-md text-text-3"
+          className="ml-auto rounded-md text-text-3"
         >
           <PanelLeftClose size={16} />
         </IconButton>
@@ -61,7 +72,7 @@ export function Sidebar({
           variant="secondary"
           disabled={creating}
           onClick={onNew}
-          className="h-9 w-full justify-start gap-2 px-3 font-medium"
+          className="w-full justify-start gap-2 px-3 font-medium"
         >
           <Plus size={15} />
           新建会话
@@ -85,7 +96,7 @@ export function Sidebar({
                         onClick={() => onSelect(c.id)}
                         aria-current={c.id === activeId ? 'true' : undefined}
                         className={cn(
-                          'flex h-8 w-full items-center rounded-md px-2.5 pr-8 text-left text-[13px] transition-colors duration-150',
+                          'flex h-10 w-full items-center rounded-md px-2.5 pr-9 text-left text-[13.5px] transition-colors duration-150 sm:h-8 sm:pr-8 sm:text-[13px]',
                           c.id === activeId
                             ? 'bg-surface-2 font-medium text-text'
                             : 'text-text-2 hover:bg-surface-2/70 hover:text-text',
@@ -99,7 +110,7 @@ export function Sidebar({
                           e.stopPropagation()
                           onDelete(c)
                         }}
-                        className="absolute right-1.5 top-1/2 h-6 w-6 -translate-y-1/2 rounded-md text-text-3 opacity-100 transition-[opacity,background-color,color] duration-150 hover:bg-bg hover:text-danger focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                        className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md text-text-3 opacity-100 transition-[opacity,background-color,color] duration-150 hover:bg-bg hover:text-danger focus-visible:opacity-100 md:right-1.5 md:h-6 md:w-6 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
                       >
                         <Trash2 size={13} />
                       </IconButton>
@@ -124,7 +135,7 @@ export function Sidebar({
               key={kind}
               type="button"
               onClick={() => onOpenPanel(kind)}
-              className="flex flex-col items-center gap-1 rounded-lg py-1.5 text-[11.5px] text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-text"
+              className="flex flex-col items-center gap-1 rounded-lg py-2 text-[12px] text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-text sm:py-1.5 sm:text-[11.5px]"
             >
               <Icon size={15} />
               {label}
@@ -133,7 +144,10 @@ export function Sidebar({
         </div>
       )}
 
-      <div className="border-t border-border px-3 py-3">
+      <div
+        className="border-t border-border px-3 py-3"
+        style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+      >
         <div className="flex items-center gap-2">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[12px] font-medium text-text-2">
             {(user.display_name || user.email || '?').slice(0, 1).toUpperCase()}
@@ -146,7 +160,7 @@ export function Sidebar({
             label="退出登录"
             disabled={loggingOut}
             onClick={onLogout}
-            className="h-7 w-7 rounded-md text-text-3"
+            className="rounded-md text-text-3"
           >
             <LogOut size={14} />
           </IconButton>

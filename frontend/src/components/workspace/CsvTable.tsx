@@ -6,7 +6,7 @@ export function CsvTable({ text }: { text: string }) {
   if (rows.length === 0) return <div className="p-4 text-[13px] text-text-3">空文件</div>
   const [head, ...body] = rows
   return (
-    <div className="overflow-auto p-4">
+    <div className="overflow-auto p-3 sm:p-4">
       <table className="w-full border-collapse text-[12.5px]">
         <thead>
           <tr>

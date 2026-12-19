@@ -67,8 +67,14 @@
     height: 100%;
   }
 
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   body {
     background: var(--bg);
+    overscroll-behavior-y: none;
     color: var(--text);
     font-family: "Geist Variable", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
     font-size: 14px;
@@ -80,6 +86,29 @@
   button:not(:disabled),
   [role="button"] {
     cursor: pointer;
+  }
+
+  button,
+  a,
+  [role="button"],
+  input,
+  textarea,
+  select {
+    touch-action: manipulation;
+  }
+
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
+  @media (min-width: 640px) {
+    input,
+    textarea,
+    select {
+      font-size: inherit;
+    }
   }
 
   :focus-visible {
@@ -203,6 +232,11 @@
   line-height: 1.65;
   color: var(--text);
   word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.wb-markdown pre {
+  max-width: 100%;
 }
 
 .wb-markdown > * + * {
@@ -318,4 +352,55 @@
   border: none;
   border-top: 1px solid var(--border);
   margin: 16px 0;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slide-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes slide-in-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fade-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.animate-slide-in-left {
+  animation: slide-in-left 220ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.animate-slide-in-right {
+  animation: slide-in-right 220ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@media (max-width: 767px) {
+  .wb-markdown {
+    font-size: 15px;
+    line-height: 1.7;
+  }
+
+  .wb-markdown pre {
+    font-size: 12px;
+    padding: 10px 12px;
+  }
 }
