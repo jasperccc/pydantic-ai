@@ -4,7 +4,6 @@ import type { Conversation, User } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { APP_NAME } from '@/lib/brand'
 import { dayGroup } from '@/lib/format'
-import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
 import { Logo } from '@/components/ui/Logo'
 import type { PanelKind } from './AccountPanels'
@@ -67,27 +66,51 @@ export function Sidebar({
         </IconButton>
       </div>
 
-      <div className="px-3 pb-1 pt-1">
-        <Button
-          variant="secondary"
+      <div className="px-2 pb-1 pt-1">
+        <button
+          type="button"
           disabled={creating}
           onClick={onNew}
-          className="w-full justify-start gap-2 px-3 font-medium"
+          className="flex h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13.5px] font-medium text-text transition-colors duration-150 hover:bg-surface-2 disabled:opacity-50 sm:h-8 sm:text-[13px]"
         >
-          <Plus size={15} />
+          <Plus size={15} className="shrink-0 text-text-2" />
           新建会话
-        </Button>
+        </button>
       </div>
 
-      <nav className="mt-2 flex-1 overflow-y-auto px-2 pb-3" aria-label="会话列表">
+      {onOpenPanel && (
+        <div className="flex flex-col gap-0.5 px-2 pb-1">
+          {(
+            [
+              ['projects', '项目', FolderKanban],
+              ['memory', '记忆', Brain],
+              ['usage', '用量', BarChart3],
+            ] as const
+          ).map(([kind, label, Icon]) => (
+            <button
+              key={kind}
+              type="button"
+              onClick={() => onOpenPanel(kind)}
+              className="flex h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13.5px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text sm:h-8 sm:text-[13px]"
+            >
+              <Icon size={15} className="shrink-0 text-text-3" />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="mx-3 my-1.5 border-t border-border" />
+
+      <nav className="flex-1 overflow-y-auto px-2 pb-3" aria-label="会话列表">
         {conversations.length === 0 && (
-          <div className="px-2.5 pt-4 text-[12.5px] text-text-3">还没有会话，点上面新建一个。</div>
+          <div className="px-2.5 pt-3 text-[12.5px] text-text-3">还没有会话，点上面新建一个。</div>
         )}
         {GROUPS.map(
           (g) =>
             grouped[g].length > 0 && (
               <div key={g} className="mb-1">
-                <div className="px-2.5 pb-1 pt-2 text-[12px] text-text-3">{g}</div>
+                <div className="px-2.5 pb-1 pt-2.5 text-[11.5px] font-medium text-text-3">{g}</div>
                 <ul className="space-y-0.5">
                   {grouped[g].map((c) => (
                     <li key={c.id} className="group relative">
@@ -121,28 +144,6 @@ export function Sidebar({
             ),
         )}
       </nav>
-
-      {onOpenPanel && (
-        <div className="grid grid-cols-3 gap-1 border-t border-border px-2 py-2">
-          {(
-            [
-              ['projects', '项目', FolderKanban],
-              ['memory', '记忆', Brain],
-              ['usage', '用量', BarChart3],
-            ] as const
-          ).map(([kind, label, Icon]) => (
-            <button
-              key={kind}
-              type="button"
-              onClick={() => onOpenPanel(kind)}
-              className="flex flex-col items-center gap-1 rounded-lg py-2 text-[12px] text-text-3 transition-colors duration-150 hover:bg-surface-2 hover:text-text sm:py-1.5 sm:text-[11.5px]"
-            >
-              <Icon size={15} />
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
 
       <div
         className="border-t border-border px-3 py-3"

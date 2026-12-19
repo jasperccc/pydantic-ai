@@ -199,3 +199,4 @@ frontend/src/
 - **登录页与账号面板**：`AuthPage` 用 `min-h-dvh`、卡片 `p-4`、输入框 44px/16px、提交按钮 44px；`AccountPanels` 移动端为底部 sheet（`items-end`、`max-h-[92dvh]`、`rounded-t-2xl`、底部安全区），表格 `min-w-[480px/520px]` 横向滚动，输入框 `h-11 text-[16px]`。
 - **验证**：`tsc --noEmit`、`npm test`（15 passed）、`npm run build` 通过；用无头 Chrome（390×844 手机、768×1024 平板、1440×900 桌面）截图核对主界面、侧栏抽屉、工作区抽屉、运行历史、账号面板、暗色主题与登录页。
 - **开合动效**：`Drawer` 改为常驻挂载的 presence 模式——用 CSS `transition` 驱动（遮罩 `opacity` 200ms，面板 `transform` 240ms `cubic-bezier(0.2,0,0,1)`），关闭时先播完退场再卸载，中途反向操作可从当前位置折返；关闭态加 `inert`/`aria-hidden`。桌面内联 `Sidebar`（260px）与 `WorkspacePanel`（380px）同样常驻挂载，外层 `width` 220ms 折叠、内层固定宽度并联动 `translate-x` ±12px + `opacity` 淡出，避免文字重排；收起后 `inert` 防 Tab 进入。`prefers-reduced-motion` 下过渡退化为瞬时。
+- **侧栏信息架构**：品牌区 →「＋ 新建会话」轻量行（透明底、hover `surface-2`、32/40px 行高）→「项目 / 记忆 / 用量」统一 icon+文字导航行 → 分隔线 → 会话列表（今天/昨天/更早，分组标题 11.5px）→ 底部仅账号区。去掉了原底部三列 tab 栏与白盒按钮。
