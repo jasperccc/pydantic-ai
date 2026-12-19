@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import type { Conversation, FileItem, User } from '@/api/types'
 import { ApiError, errorMessage } from '@/api/client'
@@ -18,15 +18,20 @@ import {
 } from '@/queries/useConversations'
 import { useDeleteFile, useFiles, useUploadFile } from '@/queries/useFiles'
 import { useRunState } from '@/queries/useRunState'
-import { ChatView } from '@/components/chat/ChatView'
-import { WorkspacePanel } from '@/components/workspace/WorkspacePanel'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { Drawer } from '@/components/ui/Drawer'
 import { ErrorState } from '@/components/ui/ErrorState'
 import { Spinner } from '@/components/ui/Spinner'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
-import { AccountPanel, type PanelKind } from './AccountPanels'
+import type { PanelKind } from './AccountPanels'
+import { CommandPalette } from './CommandPalette'
+
+const ChatView = lazy(() => import('@/components/chat/ChatView').then((module) => ({ default: module.ChatView })))
+const WorkspacePanel = lazy(() =>
+  import('@/components/workspace/WorkspacePanel').then((module) => ({ default: module.WorkspacePanel })),
+)
+const AccountPanel = lazy(() => import('./AccountPanels').then((module) => ({ default: module.AccountPanel })))
 
 export function AppShell({
   user,
@@ -46,6 +51,7 @@ export function AppShell({
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null)
   const [panel, setPanel] = useState<PanelKind | null>(null)
+  const [commandOpen, setCommandOpen] = useState(false)
   const [pendingModel, setPendingModel] = useState<{ conversationId: string; model: string } | null>(
     null,
   )
@@ -77,6 +83,25 @@ export function AppShell({
       setSidebarDrawerOpen(false)
     }
   }, [activeId, isDesktop])
+
+  useEffect(() => {
+    if (!isDesktop || !activeId) return
+    const firstOutput = filesQuery.data?.find((file) => file.kind === 'output')
+    if (!firstOutput) return
+    setWorkspaceOpen(true)
+    setSelectedFileId((current) => current ?? firstOutput.id)
+  }, [activeId, filesQuery.data, isDesktop])
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setCommandOpen(true)
+      }
+    }
+    window.addEventListener('keydown', handleShortcut)
+    return () => window.removeEventListener('keydown', handleShortcut)
+  }, [])
 
   useEffect(() => {
     if (messagesQuery.isError) toast.error(errorMessage(messagesQuery.error, '加载会话失败'))
@@ -189,6 +214,10 @@ export function AppShell({
       setSidebarDrawerOpen(false)
       setPanel(kind)
     },
+    onOpenCommand: () => {
+      setSidebarDrawerOpen(false)
+      setCommandOpen(true)
+    },
     onLogout: () =>
       logout(undefined, {
         onSuccess: () => toast.success('已退出登录'),
@@ -198,7 +227,10 @@ export function AppShell({
   const showSidebarInline = isDesktop && sidebarOpen
 
   return (
-    <div className="flex h-dvh min-h-0 w-full overflow-hidden bg-bg text-text">
+    <div className="relative flex h-dvh min-h-0 w-full overflow-hidden bg-bg text-text">
+      <a href="#main-content" className="wb-skip-link">
+        跳到主要内容
+      </a>
       {isDesktop && (
         // 桌面内联侧栏：常驻挂载，靠宽度折叠 + 内容位移淡出做开合动画；内容宽度固定，避免折叠时文字重排
         <div
@@ -250,39 +282,48 @@ export function AppShell({
         )}
 
         <div className="flex min-h-0 flex-1">
-          <main className="min-h-0 min-w-0 flex-1">
+          <main id="main-content" className="min-h-0 min-w-0 flex-1" tabIndex={-1}>
             {detail && (messages !== null || storedChat) ? (
-              <ChatView
-                key={detail.id}
-                conversation={detail}
-                files={files}
-                initialMessages={messages ?? []}
-                models={configQuery.data?.models ?? [detail.model]}
-                model={currentModel ?? detail.model}
-                modelUpdating={updatingModel}
-                runState={runStateQuery.data}
-                onChangeModel={(model) => {
-                  if (model === detail.model || updatingModel) return
-                  setPendingModel({ conversationId: detail.id, model })
-                  updateModel(
-                    { id: detail.id, model },
-                    {
-                      onSuccess: () => {
-                        setPendingModel(null)
-                        toast.success('已切换模型，下一条消息生效')
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center gap-2 text-[13px] text-text-3">
+                    <Spinner />
+                    正在打开会话…
+                  </div>
+                }
+              >
+                <ChatView
+                  key={detail.id}
+                  conversation={detail}
+                  files={files}
+                  initialMessages={messages ?? []}
+                  models={configQuery.data?.models ?? [detail.model]}
+                  model={currentModel ?? detail.model}
+                  modelUpdating={updatingModel}
+                  runState={runStateQuery.data}
+                  onChangeModel={(model) => {
+                    if (model === detail.model || updatingModel) return
+                    setPendingModel({ conversationId: detail.id, model })
+                    updateModel(
+                      { id: detail.id, model },
+                      {
+                        onSuccess: () => {
+                          setPendingModel(null)
+                          toast.success('已切换模型，下一条消息生效')
+                        },
+                        onError: (e) => {
+                          setPendingModel(null)
+                          toast.error(errorMessage(e, '切换模型失败'))
+                        },
                       },
-                      onError: (e) => {
-                        setPendingModel(null)
-                        toast.error(errorMessage(e, '切换模型失败'))
-                      },
-                    },
-                  )
-                }}
-                uploading={uploading}
-                onUpload={handleUpload}
-                onRemoveFile={handleRemoveFile}
-                onOpenFile={handleOpenFile}
-              />
+                    )
+                  }}
+                  uploading={uploading}
+                  onUpload={handleUpload}
+                  onRemoveFile={handleRemoveFile}
+                  onOpenFile={handleOpenFile}
+                />
+              </Suspense>
             ) : detailQuery.isError ? (
               <ErrorState
                 title="会话加载失败"
@@ -317,13 +358,24 @@ export function AppShell({
                   workspaceOpen ? 'translate-x-0 opacity-100' : 'translate-x-3 opacity-0',
                 )}
               >
-                <WorkspacePanel
-                  key={detail.id}
-                  conversationId={detail.id}
-                  files={files}
-                  selectedFileId={selectedFileId}
-                  onSelectFile={setSelectedFileId}
-                />
+                {workspaceOpen && (
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full items-center justify-center gap-2 text-[13px] text-text-3">
+                        <Spinner />
+                        正在打开工作区…
+                      </div>
+                    }
+                  >
+                    <WorkspacePanel
+                      key={detail.id}
+                      conversationId={detail.id}
+                      files={files}
+                      selectedFileId={selectedFileId}
+                      onSelectFile={setSelectedFileId}
+                    />
+                  </Suspense>
+                )}
               </div>
             </div>
           )}
@@ -334,30 +386,49 @@ export function AppShell({
               side="right"
               label="工作区文件与产物"
             >
-              <WorkspacePanel
-                key={detail.id}
-                conversationId={detail.id}
-                files={files}
-                selectedFileId={selectedFileId}
-                onSelectFile={setSelectedFileId}
-                onClose={() => setWorkspaceOpen(false)}
-                embedded
-              />
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center gap-2 text-[13px] text-text-3">
+                    <Spinner />
+                    正在打开工作区…
+                  </div>
+                }
+              >
+                <WorkspacePanel
+                  key={detail.id}
+                  conversationId={detail.id}
+                  files={files}
+                  selectedFileId={selectedFileId}
+                  onSelectFile={setSelectedFileId}
+                  onClose={() => setWorkspaceOpen(false)}
+                  embedded
+                />
+              </Suspense>
             </Drawer>
           )}
         </div>
       </div>
 
       {panel && (
-        <AccountPanel
-          kind={panel}
-          user={user}
-          onClose={() => setPanel(null)}
-          onOpenConversation={(id) => {
-            setActiveId(id)
-            void conversationsQuery.refetch()
-          }}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/20">
+              <div className="rounded-lg border border-border bg-bg px-4 py-3 text-[13px] text-text-2">
+                正在打开面板…
+              </div>
+            </div>
+          }
+        >
+          <AccountPanel
+            kind={panel}
+            user={user}
+            onClose={() => setPanel(null)}
+            onOpenConversation={(id) => {
+              setActiveId(id)
+              void conversationsQuery.refetch()
+            }}
+          />
+        </Suspense>
       )}
 
       <ConfirmDialog
@@ -370,6 +441,18 @@ export function AppShell({
         }
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}
+      />
+
+      <CommandPalette
+        open={commandOpen}
+        conversations={conversations}
+        workspaceOpen={workspaceOpen}
+        theme={theme}
+        onClose={() => setCommandOpen(false)}
+        onNew={handleNew}
+        onSelectConversation={handleSelect}
+        onToggleWorkspace={() => setWorkspaceOpen((value) => !value)}
+        onToggleTheme={onToggleTheme}
       />
     </div>
   )

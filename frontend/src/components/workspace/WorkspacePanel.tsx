@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { toast } from 'sonner'
 import { ArrowLeft, Download, X } from 'lucide-react'
 import { errorMessage } from '@/api/client'
 import { downloadUrl, fileContentUrl } from '@/api/files'
 import type { FileItem } from '@/api/types'
 import { FileList } from './FileList'
-import { FilePreview } from './FilePreview'
+
+const FilePreview = lazy(() => import('./FilePreview').then((module) => ({ default: module.FilePreview })))
 
 export function WorkspacePanel({
   conversationId,
@@ -72,7 +73,16 @@ export function WorkspacePanel({
             )}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <FilePreview file={selected} />
+            <Suspense
+              fallback={
+                <div className="flex items-center gap-2 p-4 text-[13px] text-text-3">
+                  <span className="h-3 w-3 animate-spin rounded-full border-2 border-border-strong border-t-text-2" />
+                  正在打开预览…
+                </div>
+              }
+            >
+              <FilePreview file={selected} />
+            </Suspense>
           </div>
         </>
       ) : (

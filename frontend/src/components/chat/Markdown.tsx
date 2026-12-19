@@ -1,4 +1,4 @@
-import { Streamdown } from 'streamdown'
+import { Streamdown } from 'streamdown/core'
 import { cn } from '@/lib/utils'
 
 export function Markdown({

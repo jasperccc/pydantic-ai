@@ -39,9 +39,16 @@ export function TopBar({
           <PanelLeft size={16} />
         </IconButton>
       )}
-      <h1 className="min-w-0 flex-1 truncate text-[14px] font-medium tracking-[-0.01em]">
-        {conversation.title}
-      </h1>
+      <div className="min-w-0 flex-1">
+        <h1 className="truncate text-[14px] font-medium tracking-[-0.01em] text-text">
+          {conversation.title}
+        </h1>
+        {runState?.active && (
+          <span className="hidden text-[11px] leading-none text-text-3 sm:block" aria-live="polite">
+            {runState.status === 'queued' ? '等待执行' : '正在执行任务'}
+          </span>
+        )}
+      </div>
       {runState?.active && (
         <>
           <span
@@ -50,7 +57,7 @@ export function TopBar({
           >
             <Loader2 size={12} className="animate-spin" />
           </span>
-          <span className="hidden items-center gap-1.5 rounded-full bg-surface-2 px-2.5 py-1 text-[12px] text-text-2 sm:inline-flex">
+          <span className="hidden items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-[12px] text-text-2 sm:inline-flex" aria-live="polite">
             <Loader2 size={12} className="animate-spin" />
             {runState.status === 'queued'
               ? runState.queue_position && runState.queue_position > 0
@@ -61,7 +68,7 @@ export function TopBar({
         </>
       )}
       {usage && usage.runs > 0 && (
-        <span className="hidden items-center gap-1.5 text-[12px] tabular-nums text-text-3 md:inline-flex">
+        <span className="hidden items-center gap-1.5 border-l border-border pl-2 text-[12px] tabular-nums text-text-3 lg:inline-flex">
           <span>{formatTokens(tokens)} tokens</span>
           <span>·</span>
           <span>{formatCost(usage.cost_usd)}</span>

@@ -311,6 +311,7 @@ export function ChatView({
           <EmptyState
             onPick={(prompt: string, template?: TaskTemplate) => {
               setInput(prompt)
+              window.requestAnimationFrame(() => document.getElementById('composer-input')?.focus())
               if (template?.needs_upload) {
                 toast.info(
                   template.sample_file

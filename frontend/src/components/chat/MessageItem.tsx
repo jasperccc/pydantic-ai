@@ -42,7 +42,7 @@ export function MessageItem({
     if (!text.trim()) return null
     return (
       <div className="animate-fade-up mb-4 flex justify-end sm:mb-5">
-        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl bg-surface-2 px-3.5 py-2.5 text-[14.5px] leading-relaxed text-text sm:max-w-[78%] sm:text-[14px]">
+        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl border border-border bg-surface-2 px-3.5 py-2.5 text-[14.5px] leading-relaxed text-text sm:max-w-[78%] sm:text-[14px]">
           {text}
         </div>
       </div>
@@ -71,7 +71,7 @@ export function MessageItem({
   if (segments.length === 0 && !(isLast && busy)) return null
 
   return (
-    <div className="animate-fade-up mb-5 min-w-0 sm:mb-7">
+    <div className="animate-fade-up mb-6 min-w-0 sm:mb-8">
       {segments.map((seg, i) => {
         if (seg.kind === 'tools') {
           return (
@@ -98,7 +98,9 @@ export function MessageItem({
         )
       })}
       {isLast && busy && segments.length === 0 && (
-        <div className="w-fit animate-shimmer text-[13px]">正在思考…</div>
+        <div className="w-fit animate-shimmer text-[13px]" role="status">
+          正在思考…
+        </div>
       )}
       {!busy && (onRegenerate || onFeedback) && (
         <div className="mt-1.5 flex items-center gap-0.5">

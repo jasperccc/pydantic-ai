@@ -63,7 +63,7 @@ export function Composer({
 
   return (
     <div
-      className="mx-auto w-full max-w-[760px] shrink-0 px-3 pb-3 sm:px-6 sm:pb-5"
+      className="mx-auto w-full max-w-[800px] shrink-0 px-3 pb-3 sm:px-6 sm:pb-5"
       style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
     >
       {inputFiles.length > 0 && (
@@ -91,9 +91,10 @@ export function Composer({
         </div>
       )}
 
-      <div className="rounded-2xl border border-border bg-bg px-3 pb-2.5 pt-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] duration-150 focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--accent-soft)] sm:px-4">
+      <div className="rounded-2xl border border-border-strong bg-bg px-3 pb-2.5 pt-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] duration-150 focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--accent-soft)] sm:px-4">
         <textarea
           ref={taRef}
+          id="composer-input"
           rows={1}
           value={value}
           onChange={(e) => onChange(e.target.value)}
@@ -105,6 +106,7 @@ export function Composer({
           }}
           placeholder="描述你的任务，或先上传文件…"
           aria-label="输入消息"
+          aria-describedby="composer-hint"
           className="max-h-[160px] min-h-[24px] w-full resize-none bg-transparent text-[16px] leading-6 text-text outline-none placeholder:text-text-3 sm:text-[14px]"
         />
         <div className="mt-2 flex items-center justify-between gap-2">
@@ -140,7 +142,7 @@ export function Composer({
               <SelectTrigger
                 aria-label="选择模型"
                 title="选择模型"
-                className="h-10 max-w-[152px] whitespace-nowrap font-mono sm:h-8 sm:max-w-[190px]"
+                className="h-10 max-w-[152px] whitespace-nowrap border-transparent bg-surface font-mono sm:h-8 sm:max-w-[190px]"
               >
                 {modelUpdating ? (
                   <span className="flex items-center gap-1.5 truncate">
@@ -183,7 +185,7 @@ export function Composer({
           </div>
         </div>
       </div>
-      <p className="mt-2 hidden items-center justify-center gap-1.5 text-center text-[12px] leading-5 text-text-3 sm:flex">
+      <p id="composer-hint" className="mt-2 hidden items-center justify-center gap-1.5 text-center text-[12px] leading-5 text-text-3 sm:flex">
         <ShieldCheck size={13} className="shrink-0" />
         Agent 会实际读写工作区文件并执行命令；危险操作会先请你确认。
       </p>

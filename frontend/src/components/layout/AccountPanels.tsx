@@ -113,7 +113,7 @@ function ProjectsPanel({
             if (e.key === 'Enter') submit()
           }}
           placeholder="新项目名称，例如：Q4 销售分析"
-          className="h-11 min-w-0 flex-1 rounded-lg border border-border bg-bg px-2.5 text-[16px] outline-none focus:border-accent sm:h-8 sm:text-[13px]"
+          className="h-11 min-w-0 flex-1 rounded-lg border border-border bg-bg px-2.5 text-[16px] outline-none focus:border-accent focus:ring-2 focus:ring-accent/15 sm:h-8 sm:text-[13px]"
         />
         <Button variant="primary" disabled={!name.trim() || createProject.isPending} onClick={submit}>
           <FolderPlus size={14} />

@@ -8,6 +8,7 @@ import {
 import { chatFetch } from '@/api/client'
 import { chatUrl, streamUrl } from '@/api/conversations'
 import { queryKeys } from '@/queries/keys'
+import { registerChatStopper, unregisterChatStopper } from './chatRegistry'
 
 /**
  * 每个会话一份对话状态，放在模块级 Map 里而不是组件内：
@@ -48,6 +49,9 @@ export function getOrCreateChat(
     },
   })
   chats.set(conversationId, chat)
+  registerChatStopper(conversationId, () => {
+    void chat.stop()
+  })
   return chat
 }
 
@@ -56,11 +60,6 @@ export function dropChat(conversationId: string) {
   const chat = chats.get(conversationId)
   if (!chat) return
   chats.delete(conversationId)
+  unregisterChatStopper(conversationId)
   void chat.stop()
-}
-
-/** 退出登录 / 切换账号时清掉所有会话的对话状态。 */
-export function dropAllChats() {
-  for (const chat of chats.values()) void chat.stop()
-  chats.clear()
 }

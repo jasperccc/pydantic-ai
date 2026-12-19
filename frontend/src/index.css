@@ -17,6 +17,7 @@
   --approval-bg: #fff8eb;
   --approval-border: #f1d08a;
   --code-bg: #f6f6f8;
+  color-scheme: light;
 }
 
 .dark {
@@ -36,6 +37,7 @@
   --approval-bg: #221b0d;
   --approval-border: #5a4a22;
   --code-bg: #151519;
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -76,11 +78,25 @@
     background: var(--bg);
     overscroll-behavior-y: none;
     color: var(--text);
-    font-family: "Geist Variable", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    font-family: "Geist Variable", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", "Microsoft YaHei", sans-serif; /* impeccable-disable-line overused-font -- project design token */
     font-size: 14px;
     line-height: 1.55;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
   }
 
   button:not(:disabled),
@@ -146,12 +162,28 @@
   }
 
   .animate-shimmer {
-    background: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
-    background-size: 200% 100%;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    animation: shimmer 1.6s linear infinite;
+    color: var(--text-2);
+    animation: thinking-pulse 1.4s ease-in-out infinite;
+  }
+
+  .wb-skip-link {
+    position: fixed;
+    left: 12px;
+    top: 12px;
+    z-index: 100;
+    transform: translateY(-160%);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--bg);
+    padding: 8px 12px;
+    color: var(--text);
+    font-size: 13px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+    transition: transform 150ms ease-out;
+  }
+
+  .wb-skip-link:focus-visible {
+    transform: translateY(0);
   }
 
   .streaming-caret::after {
@@ -185,12 +217,13 @@
   }
 }
 
-@keyframes shimmer {
-  from {
-    background-position: 200% 0;
+@keyframes thinking-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
   }
-  to {
-    background-position: -200% 0;
+  50% {
+    opacity: 1;
   }
 }
 

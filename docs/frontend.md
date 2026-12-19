@@ -84,9 +84,11 @@ frontend/src/
 | 单元测试 | vitest | 已用，覆盖 `lib/` 纯函数（`npm test`） |
 | 长列表 | @tanstack/react-virtual | 阶段 2 再加 |
 | 提示 | sonner | 已用；错误不用 alert |
-| 命令面板 | cmdk | 阶段 2 做 ⌘K 新建会话/切换模型 |
+| 命令面板 | 手写 `CommandPalette.tsx` | 已实现 ⌘K / Ctrl+K 新建任务、搜索会话、切换主题与工作区 |
 
 **U1 渲染依赖**：streamdown、lucide、Geist 字体。**U6 类型**：手写少量 TS 类型（`api/types.ts`），不引入 OpenAPI 代码生成。
+
+入口按使用路径拆包。登录页、工作台、聊天流和工作区通过 `lazy` + `Suspense` 加载，工作区在真正打开时才请求对应代码，避免把流式 Markdown 和文件预览依赖全部放进初始 chunk。Markdown 使用 `streamdown/core`，它保留同一套 API，但不默认加载 `rehype-raw`，原始 HTML 会按转义文本显示。
 
 ## 5. 设计 Tokens（直接照这个写 CSS 变量）
 
@@ -174,7 +176,7 @@ frontend/src/
 - 登录态：`App.tsx` 的 `AuthGate` 用 `useMe()`（`GET /api/auth/me`）判断：未登录显示 `AuthPage`，已登录显示 `AppShell`；`request` 遇到非认证接口 401 会派发 `wb:unauthorized` 事件，`AuthGate` 清空查询缓存并回到登录页；登录/注册/退出成功后 `queryClient.clear()` 避免上一个账号的数据残留；侧栏底部显示当前账号与退出按钮。
 - 阶段 2 体验：顶栏提供模型下拉（`/api/config` 的 `models`，`PATCH /api/conversations/{id}`，切换后下一条消息生效）与暗色主题开关（`useTheme`，localStorage 持久化）；最后一条 assistant 消息下提供“重新生成”（`regenerate({ messageId })`）。
 - 单测：`cd frontend && npm test`（vitest，覆盖 `lib/`）。
-- 尚未做：消息虚拟滚动（阶段 2）、⌘K 命令面板（阶段 2）、`impeccable detect` 进 CI（阶段 2）。
+- 尚未做：消息虚拟滚动（阶段 2）、`impeccable detect` 进 CI（阶段 2）。
 
 ## 10. 阶段 3 / 4 前端实现状态
 
@@ -199,6 +201,7 @@ frontend/src/
 - **登录页与账号面板**：`AuthPage` 用 `min-h-dvh`、卡片 `p-4`、输入框 44px/16px、提交按钮 44px；`AccountPanels` 移动端为底部 sheet（`items-end`、`max-h-[92dvh]`、`rounded-t-2xl`、底部安全区），表格 `min-w-[480px/520px]` 横向滚动，输入框 `h-11 text-[16px]`。
 - **验证**：`tsc --noEmit`、`npm test`（15 passed）、`npm run build` 通过；用无头 Chrome（390×844 手机、768×1024 平板、1440×900 桌面）截图核对主界面、侧栏抽屉、工作区抽屉、运行历史、账号面板、暗色主题与登录页。
 - **开合动效**：`Drawer` 改为常驻挂载的 presence 模式——用 CSS `transition` 驱动（遮罩 `opacity` 200ms，面板 `transform` 240ms `cubic-bezier(0.2,0,0,1)`），关闭时先播完退场再卸载，中途反向操作可从当前位置折返；关闭态加 `inert`/`aria-hidden`。桌面内联 `Sidebar`（260px）与 `WorkspacePanel`（380px）同样常驻挂载，外层 `width` 220ms 折叠、内层固定宽度并联动 `translate-x` ±12px + `opacity` 淡出，避免文字重排；收起后 `inert` 防 Tab 进入。`prefers-reduced-motion` 下过渡退化为瞬时。
-- **侧栏信息架构**：品牌区 →「＋ 新建会话」轻量行（透明底、hover `surface-2`、32/40px 行高）→「项目 / 记忆 / 用量」统一 icon+文字导航行 → 分隔线 → 会话列表（今天/昨天/更早，分组标题 11.5px）→ 底部仅账号区。去掉了原底部三列 tab 栏与白盒按钮。
+- **侧栏信息架构**：品牌区 →「＋ 新建任务」与「搜索会话」轻量行（透明底、hover `surface-2`、32/40px 行高）→「项目 / 记忆 / 用量」统一 icon+文字导航行 → 分隔线 → 会话列表（今天/昨天/更早，分组标题 11.5px）→ 底部仅账号区。去掉了原底部三列 tab 栏与白盒按钮。桌面端支持 ⌘K / Ctrl+K 命令面板，最近会话和常用操作集中在一个弹层中。
+- **工作区聚焦**：会话存在 `outputs/` 产物时，桌面端首次加载会自动展开工作区并选中第一个产物。用户关闭预览后仍可手动切换文件。
 - **移除上传文件**：`Composer` 的输入文件标签带 `×` 按钮（移动端 28px 触控区，运行中禁用），调用 `DELETE /api/files/{id}`，成功后刷新文件列表并在 toast 中提示；若该文件正被右侧预览则同步清空选中。
 - **空状态模板区**：模板卡片按 3 列（`lg`，6 列网格每张占 2）/ 2 列（`sm`，4 列网格每张占 2）/ 单列（手机）排布，行高统一（`auto-rows-fr`）；数量为奇数时把最后一行居中（2 列时最后一张居中，3 列余 2 张时整体居中）；上传提示改为 `surface-2` 胶囊标签固定在卡片底部（`mt-auto`），图标按模板 id 精确映射；根容器改 `min-h-full` + 上下留白，内容超高时正常滚动而不是被居中裁切。`Composer` 底部安全提示加盾牌图标、`shrink-0` 防止被压缩。

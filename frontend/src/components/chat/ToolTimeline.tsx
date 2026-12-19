@@ -52,7 +52,7 @@ function ToolItem({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="-ml-1.5 flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left transition-colors duration-150 hover:bg-surface"
+        className="-ml-1.5 flex h-8 w-full items-center gap-2 rounded-md px-1.5 text-left transition-[background-color,color] duration-150 hover:bg-surface focus-visible:bg-surface"
       >
         <span className="shrink-0 font-mono text-[12px] text-text-2">{name}</span>
         <span className="min-w-0 flex-1 truncate text-[13px] text-text">
@@ -98,7 +98,12 @@ export function ToolTimeline({
   onReloadConversation?: () => void
 }) {
   return (
-    <div className="relative my-2">
+    <section className="my-3 rounded-lg border border-border bg-surface/45 px-2 py-2" aria-label="执行步骤">
+      <div className="mb-1 flex items-center gap-2 px-1.5 text-[11px] font-medium text-text-3">
+        <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+        执行步骤
+      </div>
+      <div className="relative">
       {parts.length > 1 && <span className="absolute bottom-3 left-[7px] top-3 w-px bg-border" aria-hidden />}
       <div className="flex flex-col gap-0.5">
         {parts.map((part, i) => (
@@ -112,6 +117,7 @@ export function ToolTimeline({
           />
         ))}
       </div>
-    </div>
+      </div>
+    </section>
   )
 }

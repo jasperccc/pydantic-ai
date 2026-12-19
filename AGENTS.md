@@ -1,4 +1,4 @@
-# AGENTS.md · 纸鸢（对话式任务助理）
+# AGENTS.md · Throughline（From intent to deliverable）
 
 给所有 coding agent 的项目约定。动手前先读 `docs/README.md`（一页纸），再按需读对应文档。
 

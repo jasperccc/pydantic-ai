@@ -126,7 +126,7 @@ export function AskUserCard({
                 }}
                 placeholder="也可以直接输入你的回答…"
                 aria-label={`${q.header} 自定义回答`}
-                className="mt-2 h-10 w-full rounded-lg border border-border bg-bg px-3 text-[16px] text-text outline-none transition-colors duration-150 placeholder:text-text-3 focus:border-accent sm:h-9 sm:text-[13px]"
+                className="mt-2 h-10 w-full rounded-lg border border-border bg-bg px-3 text-[16px] text-text outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-text-3 focus:border-accent focus:ring-2 focus:ring-accent/15 sm:h-9 sm:text-[13px]"
               />
             </div>
           ))}

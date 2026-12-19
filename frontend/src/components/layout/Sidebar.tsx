@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Brain, BarChart3, FolderKanban, LogOut, PanelLeftClose, Plus, Trash2 } from 'lucide-react'
+import { Brain, BarChart3, FolderKanban, LogOut, PanelLeftClose, Plus, Search, Trash2 } from 'lucide-react'
 import type { Conversation, User } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { APP_NAME } from '@/lib/brand'
@@ -22,6 +22,7 @@ export function Sidebar({
   onCollapse,
   onLogout,
   onOpenPanel,
+  onOpenCommand,
   embedded = false,
 }: {
   conversations: Conversation[]
@@ -35,6 +36,7 @@ export function Sidebar({
   onCollapse: () => void
   onLogout: () => void
   onOpenPanel?: (kind: PanelKind) => void
+  onOpenCommand?: () => void
   embedded?: boolean
 }) {
   const grouped = useMemo(() => {
@@ -66,7 +68,7 @@ export function Sidebar({
         </IconButton>
       </div>
 
-      <div className="px-2 pb-1 pt-1">
+      <div className="space-y-0.5 px-2 pb-1 pt-1">
         <button
           type="button"
           disabled={creating}
@@ -74,8 +76,21 @@ export function Sidebar({
           className="flex h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13.5px] font-medium text-text transition-colors duration-150 hover:bg-surface-2 disabled:opacity-50 sm:h-8 sm:text-[13px]"
         >
           <Plus size={15} className="shrink-0 text-text-2" />
-          新建会话
+          新建任务
         </button>
+        {onOpenCommand && (
+          <button
+            type="button"
+            onClick={onOpenCommand}
+            className="flex h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13.5px] text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text sm:h-8 sm:text-[13px]"
+          >
+            <Search size={15} className="shrink-0 text-text-3" />
+            <span className="flex-1">搜索会话</span>
+            <kbd className="hidden rounded border border-border px-1 py-0.5 font-mono text-[10px] text-text-3 sm:inline-flex">
+              ⌘K
+            </kbd>
+          </button>
+        )}
       </div>
 
       {onOpenPanel && (

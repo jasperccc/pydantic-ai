@@ -48,17 +48,33 @@ export function FileList({
 
   return (
     <>
-      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2 sm:px-3">
-        <div className="flex rounded-lg bg-surface-2 p-0.5">
+      <div className="shrink-0 border-b border-border px-2 py-2.5 sm:px-3">
+        <div className="mb-2 flex items-center gap-2">
+          <span className="text-[13px] font-medium text-text">工作区</span>
+          <span className="text-[11px] text-text-3">输入文件和交付物</span>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭工作区"
+              className="ml-auto flex h-8 w-8 items-center justify-center rounded-md text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text sm:h-7 sm:w-7"
+            >
+              <X size={15} />
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-1" role="tablist" aria-label="工作区文件类型">
           {(['output', 'input'] as const).map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => onTabChange(t)}
+              role="tab"
+              aria-selected={tab === t}
               className={cn(
-                'h-8 rounded-md px-3 text-[12.5px] transition-colors duration-150 sm:h-7',
+                'h-8 rounded-md px-3 text-[12.5px] transition-[background-color,color] duration-150 sm:h-7',
                 tab === t
-                  ? 'bg-bg font-medium text-text shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
+                  ? 'bg-text font-medium text-bg'
                   : 'text-text-2 hover:text-text',
               )}
             >
@@ -74,16 +90,6 @@ export function FileList({
           >
             <Download size={14} />
             全部下载
-          </button>
-        )}
-        {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭工作区"
-            className="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-text-2 transition-colors duration-150 hover:bg-surface-2 hover:text-text sm:ml-1 sm:h-7 sm:w-7"
-          >
-            <X size={15} />
           </button>
         )}
       </div>
