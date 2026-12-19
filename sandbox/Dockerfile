@@ -24,7 +24,9 @@ RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sou
     && rm -rf /var/lib/apt/lists/*
 
 # 预装 Python 数据分析/文档处理常用库（docs/design.md B4），沙箱默认禁网时也能直接干活
-RUN pip install --no-cache-dir \
+# 国内直连 PyPI 下载大 wheel 很慢，默认走腾讯云镜像（可用 --build-arg PIP_INDEX_URL=... 改回官方源）
+ARG PIP_INDEX_URL=https://mirrors.cloud.tencent.com/pypi/simple
+RUN pip install --no-cache-dir --timeout 60 --retries 3 -i "${PIP_INDEX_URL}" \
         beautifulsoup4 \
         lxml \
         matplotlib \
