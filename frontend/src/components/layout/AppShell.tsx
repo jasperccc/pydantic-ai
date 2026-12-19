@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import type { Conversation, User } from '@/api/types'
 import { ApiError, errorMessage } from '@/api/client'
+import { cn } from '@/lib/utils'
 import { useActiveConversation } from '@/hooks/useActiveConversation'
 import { useIsDesktop } from '@/hooks/useMediaQuery'
 import { hasChat } from '@/hooks/chatStore'
@@ -180,8 +181,25 @@ export function AppShell({
 
   return (
     <div className="flex h-dvh min-h-0 w-full overflow-hidden bg-bg text-text">
-      {showSidebarInline && (
-        <Sidebar {...sidebarProps} onCollapse={() => setSidebarOpen(false)} />
+      {isDesktop && (
+        // 桌面内联侧栏：常驻挂载，靠宽度折叠 + 内容位移淡出做开合动画；内容宽度固定，避免折叠时文字重排
+        <div
+          className={cn(
+            'shrink-0 overflow-hidden transition-[width] duration-[220ms] ease-[cubic-bezier(0.2,0,0,1)]',
+            sidebarOpen ? 'w-[260px]' : 'w-0',
+          )}
+          aria-hidden={!sidebarOpen}
+          inert={!sidebarOpen}
+        >
+          <div
+            className={cn(
+              'h-full w-[260px] transition-[opacity,transform] duration-[220ms] ease-[cubic-bezier(0.2,0,0,1)]',
+              sidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-3 opacity-0',
+            )}
+          >
+            <Sidebar {...sidebarProps} onCollapse={() => setSidebarOpen(false)} />
+          </div>
+        </div>
       )}
       {!isDesktop && (
         <Drawer
@@ -264,14 +282,31 @@ export function AppShell({
             )}
           </main>
 
-          {isDesktop && workspaceOpen && detail && (
-            <WorkspacePanel
-              key={detail.id}
-              conversationId={detail.id}
-              files={files}
-              selectedFileId={selectedFileId}
-              onSelectFile={setSelectedFileId}
-            />
+          {isDesktop && detail && (
+            // 桌面工作区：与侧栏对称的宽度折叠动画
+            <div
+              className={cn(
+                'shrink-0 overflow-hidden transition-[width] duration-[220ms] ease-[cubic-bezier(0.2,0,0,1)]',
+                workspaceOpen ? 'w-[380px]' : 'w-0',
+              )}
+              aria-hidden={!workspaceOpen}
+              inert={!workspaceOpen}
+            >
+              <div
+                className={cn(
+                  'h-full w-[380px] transition-[opacity,transform] duration-[220ms] ease-[cubic-bezier(0.2,0,0,1)]',
+                  workspaceOpen ? 'translate-x-0 opacity-100' : 'translate-x-3 opacity-0',
+                )}
+              >
+                <WorkspacePanel
+                  key={detail.id}
+                  conversationId={detail.id}
+                  files={files}
+                  selectedFileId={selectedFileId}
+                  onSelectFile={setSelectedFileId}
+                />
+              </div>
+            </div>
           )}
           {!isDesktop && detail && (
             <Drawer

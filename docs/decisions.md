@@ -187,3 +187,4 @@
   - 视口与安全区：`index.html` 加 `viewport-fit=cover, interactive-widget=resizes-content`；`TopBar` / `Composer` / `Sidebar` 底部 / `Drawer` 用 `env(safe-area-inset-*)` 留白；`body` 禁纵向 overscroll，滚动容器 `overscroll-contain`，`touch-action: manipulation` 去 300ms 延迟。
   - 触控尺寸：按钮/输入框/下拉项在移动端至少 36–40px 高（`sm:` 起回落到桌面紧凑尺寸），输入控件 `<640px` 强制 16px 字号避免 iOS 聚焦缩放；侧栏会话删除按钮在触屏常显（桌面仍悬停出现）。
   - 浮层与面板：顶栏运行历史/通知下拉在移动端改为左右贴边的全宽浮层；账号「项目/记忆/用量」面板在移动端为底部 sheet（`max-h-[92dvh]`、内容自适应、表格横向滚动）。
+  - 开合动效：抽屉与桌面侧栏/工作区统一为 200–240ms 的 CSS transition（遮罩淡入淡出、面板滑入滑出、桌面内联栏宽度折叠 + 内容位移淡出），关闭先播退场动画再卸载/保持挂载；收起态 `inert` 防止焦点进入隐藏内容。
